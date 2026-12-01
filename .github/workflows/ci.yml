@@ -1,0 +1,286 @@
+# Build, lint and test Openbox Budgie Debian packages for Debian 13 (trixie)
+# on amd64 and arm64.  Every step calls scripts/ci.sh, which can be run
+# locally the same way (doc/DEVELOPMENT.md).  release.yml calls this
+# workflow for tags.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      version:
+        description: Debian version of the build
+        value: ${{ jobs.source.outputs.version }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  # build the commit that was pushed / the head of the pull request, not
+  # GitHub's temporary merge commit, so versions and manifests name it
+  SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Static checks
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 15
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: scripts/ci.sh check
+
+  source:
+    name: Source package
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - id: version
+        run: echo "version=$(scripts/ci.sh version)" >> "$GITHUB_OUTPUT"
+      - run: scripts/ci.sh deps source
+      - run: scripts/ci.sh source out/source 2>&1 | tee source.log
+      - run: mv source.log out/source/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: out/source/
+          retention-days: 30
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.arch }}
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            mode: full   # architecture-dependent and -independent packages
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            mode: any    # the "all" package is built once, on amd64
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: out/source
+      - name: Check the host architecture
+        run: test "$(dpkg --print-architecture)" = "${{ matrix.arch }}"
+      - run: scripts/ci.sh deps 2>&1 | tail -n 50
+      - name: Build binary packages (unit tests run during the build)
+        run: |
+          mkdir -p out/logs
+          set -o pipefail
+          scripts/ci.sh binary out/source/*.dsc out/build "${{ matrix.mode }}" 2>&1 | tee out/logs/build-${{ matrix.arch }}.log
+      - name: Lintian
+        run: |
+          set -o pipefail
+          cp out/source/*.dsc out/source/*.tar.* out/build/
+          scripts/ci.sh lintian out/build 2>&1 | tee out/logs/lintian-${{ matrix.arch }}.log
+          rm out/build/*.dsc out/build/*.tar.*
+      - name: Manifest
+        run: |
+          scripts/ci.sh manifest out/build ${{ matrix.arch }}
+          cat out/build/MANIFEST.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: build-${{ matrix.arch }}
+          path: |
+            out/build/
+            out/logs/
+          retention-days: 30
+
+  autopkgtest:
+    name: autopkgtest ${{ matrix.arch }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # a fresh system: only the built packages and declared test
+    # dependencies are installed
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source
+          path: pkgs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: built
+      - name: Collect the packages for ${{ matrix.arch }}
+        run: |
+          find built/build-${{ matrix.arch }} -name '*_${{ matrix.arch }}.deb' -exec cp {} pkgs/ \;
+          find built -name 'openbox-budgie-session_*_all.deb' -exec cp {} pkgs/ \;
+          ls -l pkgs
+      - run: scripts/ci.sh autopkgtest pkgs out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: autopkgtest-${{ matrix.arch }}
+          path: out/
+          retention-days: 30
+
+  install:
+    name: Install/upgrade/remove ${{ matrix.arch }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: built
+      - name: Collect the packages for ${{ matrix.arch }}
+        run: |
+          mkdir pkgs
+          find built/build-${{ matrix.arch }} -name '*_${{ matrix.arch }}.deb' -exec cp {} pkgs/ \;
+          find built -name 'openbox-budgie-session_*_all.deb' -exec cp {} pkgs/ \;
+          ls -l pkgs
+      - run: scripts/ci.sh install-test pkgs out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: install-test-${{ matrix.arch }}
+          path: out/
+          retention-days: 30
+
+  sanitizer:
+    name: ASan/UBSan
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE_REF }}
+          persist-credentials: false
+      - run: scripts/ci.sh deps 2>&1 | tail -n 50
+      - run: scripts/ci.sh test-deps 2>&1 | tail -n 50
+      - run: scripts/ci.sh sanitizer out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sanitizer
+          path: out/
+          retention-days: 30
+
+  # The downloadable result: one artifact per architecture with everything
+  # needed to install, verify and rebuild, published only when every build
+  # and test job passed.
+  artifacts:
+    name: Artifacts
+    needs: [check, source, build, autopkgtest, install, sanitizer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: in
+      - name: Assemble
+        env:
+          VERSION: ${{ needs.source.outputs.version }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            d="dist/openbox-budgie-$VERSION-$arch"
+            mkdir -p "$d/logs" "$d/source"
+            b="$(find in/build-$arch -type d -name build | head -1)"
+            cp "$b"/*_"$arch".deb "$b"/*_"$arch".changes "$b"/*_"$arch".buildinfo "$d"/
+            cp "$b"/MANIFEST.txt "$d"/
+            find in/build-amd64 -name 'openbox-budgie-session_*_all.deb' -exec cp {} "$d"/ \;
+            cp in/source/*.dsc in/source/*.tar.* "$d"/source/
+            find in/build-$arch -path '*/logs/*' -type f -exec cp {} "$d"/logs/ \;
+            cp in/source/source.log "$d"/logs/
+            for t in autopkgtest install-test; do
+              [ -d "in/$t-$arch" ] && cp -r "in/$t-$arch" "$d/logs/$t"
+            done
+            (cd "$d" && find . -type f ! -name SHA256SUMS ! -path './logs/*' -printf '%P\n' \
+              | sort | xargs sha256sum > SHA256SUMS)
+            echo "== $d"; cat "$d/SHA256SUMS"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openbox-budgie-${{ needs.source.outputs.version }}-amd64
+          path: dist/openbox-budgie-${{ needs.source.outputs.version }}-amd64/
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openbox-budgie-${{ needs.source.outputs.version }}-arm64
+          path: dist/openbox-budgie-${{ needs.source.outputs.version }}-arm64/
+          retention-days: 30
+          if-no-files-found: error
