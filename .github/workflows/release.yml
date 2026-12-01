@@ -72,7 +72,7 @@ jobs:
             cp "$d"/MANIFEST.txt "release/MANIFEST-$arch.txt"
           done
           (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
-      - name: Create the release
+      - name: Create the release or attach the files to it
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -82,13 +82,24 @@ jobs:
           cat > notes.md <<NOTES
           Openbox Budgie ${TAG#v} for Debian 13 (trixie), amd64 and arm64.
 
-          Install (choose your architecture):
+          Install (64-bit PC: amd64; 64-bit ARM: arm64):
 
               sha256sum -c --ignore-missing SHA256SUMS
               sudo apt install ./openbox-budgie_${VERSION}_amd64.deb ./openbox-budgie-session_${VERSION}_all.deb
+              sudo apt install ./openbox-budgie_${VERSION}_arm64.deb ./openbox-budgie-session_${VERSION}_all.deb
 
           Then log out and choose the "Budgie (Openbox Budgie)" session.
           Source package, .changes, .buildinfo and build manifests are attached.
           NOTES
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Openbox Budgie ${TAG#v}" --notes-file notes.md release/*
+          # A release may already exist for the tag (creating a release in
+          # the GitHub UI creates the tag that starts this workflow): attach
+          # the files to it and keep its title; add the notes if it has none.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*
+            if [ -z "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body | tr -d '[:space:]')" ]; then
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            fi
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Openbox Budgie ${TAG#v}" --notes-file notes.md release/*
+          fi
