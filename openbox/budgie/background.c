@@ -37,7 +37,6 @@
 #define SCHEMA "org.gnome.desktop.background"
 
 static GSettings *gs = NULL;
-static GSettings *iface = NULL;
 static Pixmap current_pixmap = None;
 static guint update_id = 0;
 
@@ -118,30 +117,20 @@ static void paint_image(cairo_t *cr, GdkPixbuf *pb, const gchar *opt,
 
 static GdkPixbuf *load_picture(void)
 {
-    gchar *uri = NULL, *path;
+    gchar *uri, *path;
     GdkPixbuf *pb = NULL;
     GError *e = NULL;
 
-    if (iface) {
-        gchar *scheme = NULL;
-        GSettingsSchema *schema;
-        g_object_get(iface, "settings-schema", &schema, NULL);
-        if (g_settings_schema_has_key(schema, "color-scheme"))
-            scheme = g_settings_get_string(iface, "color-scheme");
-        g_settings_schema_unref(schema);
-        if (!g_strcmp0(scheme, "prefer-dark")) {
-            g_object_get(gs, "settings-schema", &schema, NULL);
-            if (g_settings_schema_has_key(schema, "picture-uri-dark"))
-                uri = g_settings_get_string(gs, "picture-uri-dark");
-            g_settings_schema_unref(schema);
-        }
-        g_free(scheme);
-    }
-    if (!uri || !*uri) {
-        g_free(uri);
-        uri = g_settings_get_string(gs, "picture-uri");
-    }
-    if (!uri || !*uri) {
+    /* Like budgie-wm (through GnomeBG): picture-uri only.  Budgie's GSettings
+       override points it at Budgie's own wallpaper; picture-uri-dark is a
+       GNOME Shell key that Budgie leaves at GNOME's default (often not
+       installed), and budgie-daemon sets color-scheme to prefer-dark for
+       Budgie's dark theme, so honouring it showed a different background
+       than the stock Budgie session. */
+    uri = g_settings_get_string(gs, "picture-uri");
+    if (!uri || !*uri || g_str_has_suffix(uri, ".xml")) {
+        /* empty, or a GNOME slideshow (budgie-wm does not draw those
+           either): the colours alone */
         g_free(uri);
         return NULL;
     }
@@ -282,19 +271,15 @@ void background_queue_update(void)
 static void changed(GSettings *s, const gchar *key, gpointer data)
 {
     (void)s; (void)data;
-    if (g_str_has_prefix(key, "picture-") || g_str_has_suffix(key, "-color")
-        || !strcmp(key, "color-shading-type") || !strcmp(key, "color-scheme"))
+    if (!strcmp(key, "picture-uri") || !strcmp(key, "picture-options") ||
+        g_str_has_suffix(key, "-color") || !strcmp(key, "color-shading-type"))
         background_queue_update();
 }
 
 void background_startup(void)
 {
     if (!(gs = settings_get(SCHEMA))) return;
-    iface = settings_get("org.gnome.desktop.interface");
     g_signal_connect(gs, "changed", G_CALLBACK(changed), NULL);
-    if (iface)
-        g_signal_connect(iface, "changed::color-scheme",
-                         G_CALLBACK(changed), NULL);
     background_queue_update();
 }
 
@@ -303,7 +288,6 @@ void background_shutdown(void)
     if (update_id) g_source_remove(update_id);
     update_id = 0;
     if (gs) g_signal_handlers_disconnect_by_func(gs, changed, NULL);
-    if (iface) g_signal_handlers_disconnect_by_func(iface, changed, NULL);
-    gs = iface = NULL;
+    gs = NULL;
     /* the pixmap stays as the root background until the server resets */
 }
