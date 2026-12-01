@@ -56,10 +56,8 @@ dist_helper_SCRIPTS = \
 	data/autostart/openbox-budgie-xdg-autostart \
 	data/compositor/openbox-budgie-compositor
 
-dist_rc_SCRIPTS = \
-	data/environment
-
-nodist_rc_SCRIPTS = \
+# run with sh by openbox-budgie-autostart, not executed directly
+nodist_rc_DATA = \
 	data/autostart/autostart
 
 ## obrender: retained privately for client icon storage/caching (RrImage) and
@@ -434,6 +432,7 @@ obt_obt_unittests_SOURCES = \
 ## data ##
 
 dist_rc_DATA = \
+	data/environment \
 	data/rc.xml \
 	data/menu.xml \
 	data/picom.conf

@@ -4,7 +4,8 @@
 # (trixie) system or container, from the repository root.
 #
 #   scripts/ci.sh version                 print the Debian version for HEAD
-#   scripts/ci.sh deps                    install build dependencies (root)
+#   scripts/ci.sh deps [source]           install build dependencies (root);
+#                                         "source": only what a source build needs
 #   scripts/ci.sh check                   lint shell/YAML/XML/desktop files
 #   scripts/ci.sh source OUT [VERSION]    build the source package into OUT
 #   scripts/ci.sh binary DSC OUT [any|full]
@@ -12,6 +13,9 @@
 #   scripts/ci.sh lintian DIR             run lintian on the .changes in DIR
 #   scripts/ci.sh test-deps               install integration test deps
 #   scripts/ci.sh integration WM [OUT]    run the integration tests
+#   scripts/ci.sh autopkgtest DIR OUT     run debian/tests on the packages in DIR
+#   scripts/ci.sh install-test DIR OUT    install, co-install, upgrade, reinstall,
+#                                         remove and purge the packages in DIR
 #   scripts/ci.sh sanitizer OUT           ASan/UBSan build + tests
 #   scripts/ci.sh manifest DIR ARCH       write MANIFEST.txt and SHA256SUMS
 set -euo pipefail
@@ -50,6 +54,11 @@ cmd_version() { debian_version; }
 
 cmd_deps() {
     apt-get update
+    if [ "${1:-}" = source ]; then
+        apt-get install -y --no-install-recommends devscripts dpkg-dev \
+            git ca-certificates xz-utils
+        return
+    fi
     apt-get install -y --no-install-recommends build-essential devscripts \
         equivs dpkg-dev lintian git ca-certificates
     # build dependencies exactly as declared in debian/control
@@ -58,6 +67,7 @@ cmd_deps() {
 
 cmd_check() {
     local f rc=0
+    apt-get update >/dev/null
     apt-get install -y --no-install-recommends shellcheck libxml2-utils \
         desktop-file-utils python3-yaml >/dev/null
     shellcheck -x scripts/*.sh debian/tests/smoke debian/tests/integration \
@@ -96,7 +106,7 @@ cmd_source() {
     git archive --format=tar HEAD debian | tar -x -C "$src"
     if [ "$(dpkg-parsechangelog -l "$src/debian/changelog" -S Version)" != "$version" ]; then
         (cd "$src" && DEBEMAIL="openbox-budgie@users.noreply.github.com" \
-            DEBFULLNAME="Openbox Budgie CI" \
+            DEBFULLNAME="Openbox Budgie maintainers" \
             dch --newversion "$version" --distribution trixie \
                 --force-distribution --force-bad-version \
                 "Snapshot build of $(git -C "$here" rev-parse HEAD).")
@@ -157,6 +167,90 @@ cmd_integration() {
         python3 -m unittest -v test_wm test_decor test_clients test_menus \
             test_budgie test_display 2>&1 | tee "$out/integration.log"
     return "${PIPESTATUS[0]}"
+}
+
+cmd_autopkgtest() {
+    local dir="${1:?package dir}" out="${2:?output dir}" rc=0
+    apt-get update
+    apt-get install -y --no-install-recommends autopkgtest
+    mkdir -p "$out"
+    # the null runner uses this (throwaway) system: the packages and each
+    # test's dependencies are installed with apt
+    autopkgtest --output-dir "$out/autopkgtest" "$dir"/*.deb "$dir"/*.dsc \
+        -- null || rc=$?
+    # 8 = no tests ran; anything else non-zero is a failure
+    return "$rc"
+}
+
+# Packaging lifecycle in a fresh system: install an older build, upgrade,
+# keep user configuration and modified conffiles, co-install Debian's
+# openbox, reinstall, remove and purge.
+cmd_install_test() {
+    local dir="${1:?package dir}" out="${2:?output dir}" tmp v old d f
+    mkdir -p "$out"
+    out="$(cd "$out" && pwd)"
+    dir="$(cd "$dir" && pwd)"
+    exec > >(tee "$out/install-test.log") 2>&1
+    set -x
+    tmp="$(mktemp -d)"
+    v="$(dpkg-deb -f "$(ls "$dir"/openbox-budgie_*.deb | head -1)" Version)"
+    old="${v%-*}-0"
+    # the "earlier version" fixture: the same packages relabelled with a
+    # lower Debian revision
+    for d in "$dir"/openbox-budgie_*.deb "$dir"/openbox-budgie-session_*.deb; do
+        rm -rf "$tmp/x"
+        dpkg-deb -R "$d" "$tmp/x"
+        sed -i "s/$(printf '%s' "$v" | sed 's/\./\\./g')/$old/g" "$tmp/x/DEBIAN/control"
+        mkdir -p "$tmp/old"
+        dpkg-deb -Zxz -b "$tmp/x" "$tmp/old/" >/dev/null
+    done
+    apt-get update
+    apt-get install -y "$tmp"/old/*.deb
+    [ "$(dpkg-query -W -f='${Version}' openbox-budgie)" = "$old" ]
+    # a user configuration and a locally modified conffile
+    mkdir -p /root/.config/openbox-budgie
+    echo '<!-- user rc -->' > /root/.config/openbox-budgie/rc.xml
+    echo '<!-- local change -->' >> /etc/xdg/openbox-budgie/rc.xml
+    # upgrade
+    apt-get install -y -o Dpkg::Options::=--force-confold "$dir"/*.deb
+    [ "$(dpkg-query -W -f='${Version}' openbox-budgie)" = "$v" ]
+    [ "$(dpkg-query -W -f='${Version}' openbox-budgie-session)" = "$v" ]
+    grep -q 'local change' /etc/xdg/openbox-budgie/rc.xml
+    grep -q 'user rc' /root/.config/openbox-budgie/rc.xml
+    openbox-budgie --version
+    # co-installation with Debian's Openbox: no file conflicts, both work,
+    # the default session and x-window-manager are not taken over
+    apt-get install -y --no-install-recommends openbox
+    openbox --version | head -1
+    openbox-budgie --version | head -1
+    [ "$(readlink -f /usr/bin/x-window-manager)" = /usr/bin/openbox ]
+    if update-alternatives --list x-window-manager | grep openbox-budgie ||
+       update-alternatives --list x-session-manager 2>/dev/null | grep openbox-budgie; then
+        exit 1
+    fi
+    test -f /usr/share/xsessions/openbox.desktop
+    test -f /usr/share/xsessions/openbox-budgie.desktop
+    dpkg -S /usr/bin/openbox /usr/bin/openbox-budgie
+    # no file is shared with another package
+    for f in $(dpkg -L openbox-budgie openbox-budgie-session); do
+        [ -f "$f" ] || continue
+        [ "$(dpkg -S "$f" | wc -l)" -eq 1 ] || { dpkg -S "$f"; exit 1; }
+    done
+    # reinstall
+    apt-get install -y --reinstall "$dir"/*.deb
+    # remove keeps conffiles, purge removes them; the user's files stay
+    apt-get remove -y openbox-budgie-session openbox-budgie
+    test ! -e /usr/bin/openbox-budgie
+    test -f /etc/xdg/openbox-budgie/rc.xml
+    command -v openbox
+    apt-get purge -y openbox-budgie-session openbox-budgie
+    test ! -e /etc/xdg/openbox-budgie
+    test ! -e /usr/share/xsessions/openbox-budgie.desktop
+    grep -q 'user rc' /root/.config/openbox-budgie/rc.xml
+    dpkg -l | grep openbox
+    rm -rf "$tmp"
+    set +x
+    echo "install-test: OK"
 }
 
 cmd_sanitizer() {
@@ -234,7 +328,9 @@ case "$sub" in
     lintian) cmd_lintian "$@" ;;
     test-deps) cmd_test_deps "$@" ;;
     integration) cmd_integration "$@" ;;
+    autopkgtest) cmd_autopkgtest "$@" ;;
+    install-test) cmd_install_test "$@" ;;
     sanitizer) cmd_sanitizer "$@" ;;
     manifest) cmd_manifest "$@" ;;
-    *) sed -n '2,20p' "$0"; exit 2 ;;
+    *) sed -n '2,25p' "$0"; exit 2 ;;
 esac
