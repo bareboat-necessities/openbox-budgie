@@ -31,7 +31,7 @@ still works with opaque frames.
 
 ## Status
 
-Version 0.1.2.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
+Version 0.1.3.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
 implemented and tested, and the [limitations](#limitations) below.
 
 ## Install
@@ -58,7 +58,7 @@ resolved:
 
 Builds from a pull request or branch are in the workflow run's artifacts
 (`openbox-budgie-<version>-amd64`, `...-arm64`); they are snapshots, versioned
-`0.1.2~git<date>.<commit>-1`.
+`0.1.3~git<date>.<commit>-1`.
 
 The packages install next to Debian's `openbox` and `budgie-desktop`
 without conflicts and do not change the default session or window manager.
@@ -70,8 +70,36 @@ without conflicts and do not change the default session or window manager.
    (LightDM: the session menu; GDM: the gear icon).
 3. Log in.
 
-To go back, choose **Budgie Desktop** on the login screen.  To remove:
-`sudo apt remove openbox-budgie-session openbox-budgie`.
+To go back, choose **Budgie Desktop** on the login screen.  To remove the
+packages, first make sure nothing logs in to the session automatically (with
+LightDM automatic login set `autologin-session=budgie-desktop`, see below),
+then run `sudo apt remove openbox-budgie-session openbox-budgie`.
+
+### Automatic login (LightDM)
+
+With automatic login, LightDM starts the session named in its
+configuration instead of offering a choice.  The packages never change
+that setting, so set it yourself in the `[Seat:*]` section of
+`/etc/lightdm/lightdm.conf` (or the file in `/etc/lightdm/lightdm.conf.d/`
+that sets it):
+
+    [Seat:*]
+    autologin-user=YOUR-USER
+    autologin-session=openbox-budgie
+    user-session=openbox-budgie
+
+The session name is the file name of `/usr/share/xsessions/openbox-budgie.desktop`
+without `.desktop`.  Then `sudo systemctl restart lightdm` or reboot.
+
+If you remove Debian's `openbox` package (not needed by Openbox Budgie) while
+autologin still names `openbox` (or another session that is no longer in
+`/usr/share/xsessions/`), LightDM has nothing to start and the screen stays
+blank: point `autologin-session` at `openbox-budgie` as above.  To return
+to stock Budgie, use `autologin-session=budgie-desktop`.
+
+Programs started from `~/.config/openbox/autostart` are not run by the
+Budgie session; like stock Budgie it runs XDG autostart entries
+(`~/.config/autostart/*.desktop`, `/etc/xdg/autostart`).
 
 Outside the Budgie session you can run `openbox-budgie` as a standalone
 window manager (`openbox-budgie --replace`), or force Budgie integration

@@ -226,6 +226,26 @@ class BudgieServices(SessionTest):
 class BudgieSettings(SessionTest):
     budgie = True
 
+    def test_color_scheme_dark_titlebars(self):
+        # Budgie's dark theme switch sets color-scheme (budgie-daemon);
+        # like the stock window manager, title bars then use the theme's
+        # dark variant
+        s = self.s
+        iface = "org.gnome.desktop.interface"
+        w = s.create_window("scheme", 400, 240)
+
+        def title_luma():
+            x, y, ww, hh = s.visible_geometry(w)
+            raw = s.root.get_image(x + 40, y + 6, 1, 1, X.ZPixmap,
+                                   0xffffffff).data
+            return (raw[0] + raw[1] + raw[2]) / 3
+        s.gsettings_set(iface, "color-scheme", "'default'")
+        wait_for(lambda: title_luma() > 150, what="a light title bar")
+        s.gsettings_set(iface, "color-scheme", "'prefer-dark'")
+        wait_for(lambda: title_luma() < 100, what="a dark title bar")
+        s.gsettings_set(iface, "color-scheme", "'prefer-light'")
+        wait_for(lambda: title_luma() > 150, what="a light title bar again")
+
     def test_titlebar_font_setting(self):
         s = self.s
         w = s.create_window("font", 400, 240)
@@ -368,6 +388,13 @@ class BudgieBackgroundAndMemory(SessionTest):
         pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 32, 32)
         pb.fill(0xc81e32ff)
         pb.savev(path, "png", [], [])
+        # Budgie's dark theme sets color-scheme to prefer-dark, and Budgie
+        # leaves picture-uri-dark at GNOME's (often missing) default: the
+        # stock window manager draws picture-uri, so must we
+        s.gsettings_set("org.gnome.desktop.interface", "color-scheme",
+                        "'prefer-dark'")
+        s.gsettings_set(bg, "picture-uri-dark",
+                        "'file:///nonexistent/obtest-dark.png'")
         s.gsettings_set(bg, "picture-uri", "'file://%s'" % path)
         s.gsettings_set(bg, "picture-options", "'stretched'")
         wait_for(lambda: root_pixmap_pixel(s, 300, 200) == (0xc8, 0x1e, 0x32),

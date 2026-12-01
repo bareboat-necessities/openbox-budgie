@@ -17,6 +17,7 @@
 */
 
 #include "settings.h"
+#include <gtk/gtk.h>
 #include "budgie.h"
 #include "../openbox.h"
 #include "../config.h"
@@ -229,11 +230,30 @@ static void mutter_changed(GSettings *s, const gchar *key, gpointer data)
     /* edge-tiling and center-new-windows are read when used */
 }
 
+/* Budgie's dark theme switch sets org.gnome.desktop.interface color-scheme
+   (budgie-daemon), and the stock window manager, like mutter, then draws
+   title bars in the theme's dark variant; Budgie's own components prefer
+   the dark variant in-process (libbudgietheme).  Do both: the decorations,
+   menus and popups follow color-scheme. */
+static void apply_color_scheme(void)
+{
+    GtkSettings *gtk = gtk_settings_get_default();
+    gchar *scheme;
+
+    if (!gtk || !has_key(iface, "color-scheme")) return;
+    scheme = g_settings_get_string(iface, "color-scheme");
+    g_object_set(gtk, "gtk-application-prefer-dark-theme",
+                 !g_strcmp0(scheme, "prefer-dark"), NULL);
+    g_free(scheme);
+}
+
 static void iface_changed(GSettings *s, const gchar *key, gpointer data)
 {
     (void)s; (void)data;
     if (!strcmp(key, "scaling-factor"))
         gtkui_queue_settings_update();
+    else if (!strcmp(key, "color-scheme"))
+        apply_color_scheme();   /* notifies gtkui, which redraws */
 }
 
 void settings_startup(void)
@@ -248,8 +268,10 @@ void settings_startup(void)
                          G_CALLBACK(wm_prefs_changed), NULL);
     if (mutter)
         g_signal_connect(mutter, "changed", G_CALLBACK(mutter_changed), NULL);
-    if (iface)
+    if (iface) {
         g_signal_connect(iface, "changed", G_CALLBACK(iface_changed), NULL);
+        apply_color_scheme();
+    }
 
     if (has_key(mutter, "dynamic-workspaces") &&
         g_settings_get_boolean(mutter, "dynamic-workspaces"))

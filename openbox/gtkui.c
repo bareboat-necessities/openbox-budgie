@@ -139,7 +139,8 @@ static void collect_settings(ObDecorSettings *s, gchar **free1,
         s->titlebar_font = config_titlebar_font;
 
     s->rtl = gtk_widget_get_default_direction() == GTK_TEXT_DIR_RTL;
-    s->composited = compositor_active();
+    /* invisible borders and shadows need translucent frames */
+    s->composited = compositor_active() && frame_has_alpha();
     s->scale = gtkui_scale();
     s->dpi = xft_dpi > 0 ? xft_dpi / 1024.0 : 96.0;
     s->prefer_dark = dark;
