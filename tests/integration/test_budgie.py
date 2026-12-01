@@ -63,8 +63,8 @@ class BudgieServices(SessionTest):
         # second is removed
         w = s.create_window("ws1", 300, 200)
         s.client_message(w, "_NET_WM_DESKTOP", [1, 2])
-        s.settle(0.4)
-        self.assertEqual(s.prop(w, "_NET_WM_DESKTOP"), [1])
+        wait_for(lambda: s.prop(w, "_NET_WM_DESKTOP") == [1],
+                 what="the window on the second workspace")
         s.call(*BUDGIEWM, "RemoveWorkspaceByIndex", V("(iu)", 1, 0))
         wait_for(lambda: s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0] == n0,
                  what="workspace removal")
@@ -130,6 +130,14 @@ class BudgieServices(SessionTest):
         # the owner can
         self.assertTrue(s.call(*SHELL, "UngrabAccelerator",
                                V("(u)", action), "(b)").unpack()[0])
+
+    def test_raw_keycode_accelerator(self):
+        # "0x.." names a keycode, not a keysym: keycode 0xb7 exists even
+        # though the keyboard has no keysym 0xb7 (periodcentered)
+        s = self.s
+        action = s.call(*SHELL, "GrabAccelerator",
+                        V("(suu)", "<Super>0xb7", 0, 0), "(u)").unpack()[0]
+        self.assertGreater(action, 0, "a raw keycode accelerator was refused")
 
     def test_accelerators_released_when_client_leaves(self):
         s = self.s
