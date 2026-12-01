@@ -229,8 +229,8 @@ cmd_install_test() {
     # co-installation with Debian's Openbox: no file conflicts, both work,
     # the default session and x-window-manager are not taken over
     apt-get install -y --no-install-recommends openbox
-    openbox --version | head -1
-    openbox-budgie --version | head -1
+    openbox --version | sed -n 1p
+    openbox-budgie --version | sed -n 1p
     [ "$(readlink -f /usr/bin/x-window-manager)" = /usr/bin/openbox ]
     if update-alternatives --list x-window-manager | grep openbox-budgie ||
        update-alternatives --list x-session-manager 2>/dev/null | grep openbox-budgie; then
@@ -307,7 +307,7 @@ cmd_manifest() {
             echo "architecture: $arch"
             echo "distribution: Debian $(cat /etc/debian_version) ($(. /etc/os-release; echo "$VERSION_CODENAME"))"
             echo "build host: $(uname -m) $(uname -r)"
-            echo "compiler: $(gcc --version | head -1)"
+            echo "compiler: $(gcc --version | sed -n 1p)"
             echo "dpkg-dev: $(dpkg-query -W -f='${Version}' dpkg-dev)"
             echo "debhelper: $(dpkg-query -W -f='${Version}' debhelper 2>/dev/null || echo n/a)"
             echo "libgtk-3: $(dpkg-query -W -f='${Version}' libgtk-3-0t64 2>/dev/null || echo n/a)"
@@ -327,7 +327,7 @@ debian_version_from_dir() {
     local c
     for c in "$1"/*.changes "$1"/*.dsc ""; do [ -e "$c" ] && break; done
     if [ -n "$c" ]; then
-        sed -n 's/^Version: //p' "$c" | head -1
+        sed -n 's/^Version: //p' "$c" | sed -n 1p
     else
         debian_version
     fi
