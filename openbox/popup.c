@@ -23,7 +23,6 @@
 #include "compositor.h"
 
 #include <gtk/gtk.h>
-#include <string.h>
 #include <X11/Xutil.h>
 
 static void setup_visual(GtkWidget *w)
@@ -150,20 +149,17 @@ void popup_text_width_to_strings(ObPopup *self, gchar **strings, gint num)
 {
     gint i;
 
-    if (!self->measure)
+    /* Callers pass the complete set each time (e.g. all desktop names
+       after a rename).  Until the popup exists only the latest set is
+       kept; it is measured when the label is created.  Once it exists,
+       every set is measured right away, as before. */
+    if (self->measure)
+        g_ptr_array_set_size(self->measure, 0);
+    else
         self->measure = g_ptr_array_new_with_free_func(g_free);
-    for (i = 0; i < num; ++i) {
-        guint j;
-        gboolean seen = FALSE;
-
-        if (!strings[i]) continue;
-        /* desktop names are measured again on every update: keep each
-           string once, so the list stays bounded until the popup exists */
-        for (j = 0; j < self->measure->len && !seen; ++j)
-            seen = !strcmp(g_ptr_array_index(self->measure, j), strings[i]);
-        if (!seen)
+    for (i = 0; i < num; ++i)
+        if (strings[i])
             g_ptr_array_add(self->measure, g_strdup(strings[i]));
-    }
     if (self->window)
         measure_strings(self);
 }
