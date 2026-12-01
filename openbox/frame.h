@@ -158,6 +158,9 @@ struct _ObFrame
 
 void frame_startup(gboolean reconfig);
 void frame_shutdown(gboolean reconfig);
+/*! Whether frames can be translucent (an ARGB visual is in use); without
+    that they are drawn opaque even when a compositor runs */
+gboolean frame_has_alpha(void);
 
 /*! The visual and depth used for all frames (32-bit ARGB when available) */
 Visual *frame_visual(void);

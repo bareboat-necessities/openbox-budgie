@@ -109,6 +109,11 @@ void frame_startup(gboolean reconfig)
     ob_debug("Frames use a %d-bit visual", depth);
 }
 
+gboolean frame_has_alpha(void)
+{
+    return depth == 32;
+}
+
 void frame_shutdown(gboolean reconfig)
 {
     if (reconfig) return;
