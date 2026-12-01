@@ -76,7 +76,12 @@ cmd_check() {
     for f in data/rc.xml data/menu.xml; do xmllint --noout "$f" || rc=1; done
     for f in data/session/*.desktop.in; do
         sed 's/@[a-z]*@/\/usr\/bin/g' "$f" > "/tmp/$(basename "${f%.in}")"
-        desktop-file-validate "/tmp/$(basename "${f%.in}")" || rc=1
+        # DesktopNames is standard for xsessions entries (read by display
+        # managers) but unknown to desktop-file-validate
+        if desktop-file-validate "/tmp/$(basename "${f%.in}")" 2>&1 \
+            | grep -v 'key "DesktopNames" in group "Desktop Entry"' | grep .; then
+            rc=1
+        fi
     done
     for f in .github/workflows/*.yml; do
         python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || rc=1
@@ -150,11 +155,13 @@ cmd_lintian() {
 }
 
 cmd_test_deps() {
-    apt-get update
-    apt-get install -y --no-install-recommends \
-        $(sed -n '/^Tests: integration/,/^Restrictions/p' debian/tests/control \
+    local pkgs
+    # the integration test's dependencies as declared in debian/tests/control
+    mapfile -t pkgs < <(sed -n '/^Tests: integration/,/^Restrictions/p' debian/tests/control \
           | sed -n 's/^\s*\([a-z0-9][a-z0-9.+-]*\),\?$/\1/p' \
-          | grep -v '^openbox-budgie') ca-certificates
+          | grep -v '^openbox-budgie')
+    apt-get update
+    apt-get install -y --no-install-recommends "${pkgs[@]}" ca-certificates
 }
 
 cmd_integration() {
@@ -186,14 +193,15 @@ cmd_autopkgtest() {
 # keep user configuration and modified conffiles, co-install Debian's
 # openbox, reinstall, remove and purge.
 cmd_install_test() {
-    local dir="${1:?package dir}" out="${2:?output dir}" tmp v old d f
+    local dir="${1:?package dir}" out="${2:?output dir}" tmp v old d f debs
     mkdir -p "$out"
     out="$(cd "$out" && pwd)"
     dir="$(cd "$dir" && pwd)"
     exec > >(tee "$out/install-test.log") 2>&1
     set -x
     tmp="$(mktemp -d)"
-    v="$(dpkg-deb -f "$(ls "$dir"/openbox-budgie_*.deb | head -1)" Version)"
+    debs=("$dir"/openbox-budgie_*.deb)
+    v="$(dpkg-deb -f "${debs[0]}" Version)"
     old="${v%-*}-0"
     # the "earlier version" fixture: the same packages relabelled with a
     # lower Debian revision
@@ -284,9 +292,13 @@ cmd_sanitizer() {
 }
 
 cmd_manifest() {
-    local dir="${1:?dir}" arch="${2:?arch}"
+    local dir="${1:?dir}" arch="${2:?arch}" f files
     (
         cd "$dir"
+        files=()
+        for f in *; do
+            case "$f" in MANIFEST.txt|SHA256SUMS) ;; *) files+=("$f") ;; esac
+        done
         {
             echo "project: Openbox Budgie"
             echo "fork commit: $(git -C "$here" rev-parse HEAD)"
@@ -302,15 +314,18 @@ cmd_manifest() {
             echo "libmetacity: $(dpkg-query -W -f='${Version}' libmetacity3 2>/dev/null || echo n/a)"
             echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "files:"
-            ls -1 | grep -v -e '^MANIFEST.txt$' -e '^SHA256SUMS$' | sed 's/^/  /'
-        } > MANIFEST.txt
-        sha256sum -- $(ls -1 | grep -v '^SHA256SUMS$') > SHA256SUMS
+            printf '  %s\n' "${files[@]}"
+        } > MANIFEST.txt.new
+        mv MANIFEST.txt.new MANIFEST.txt
+        files=()
+        for f in *; do [ -f "$f" ] && [ "$f" != SHA256SUMS ] && files+=("$f"); done
+        sha256sum -- "${files[@]}" > SHA256SUMS
     )
 }
 
 debian_version_from_dir() {
     local c
-    c="$(ls "$1"/*.changes "$1"/*.dsc 2>/dev/null | head -1 || true)"
+    for c in "$1"/*.changes "$1"/*.dsc ""; do [ -e "$c" ] && break; done
     if [ -n "$c" ]; then
         sed -n 's/^Version: //p' "$c" | head -1
     else
