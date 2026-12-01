@@ -1,0 +1,4 @@
+usr/bin/openbox-budgie-session
+usr/share/gnome-session/sessions/org.openbox_budgie.BudgieSession.session
+usr/share/man/man1/openbox-budgie-session.1
+usr/share/xsessions/openbox-budgie.desktop

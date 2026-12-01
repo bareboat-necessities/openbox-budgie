@@ -769,7 +769,7 @@ static DmConfig *default_config(void)
         if (!pref) pref = g_ptr_array_index(m->modes, 0);
         o = g_new0(DmOutputConfig, 1);
         o->connector = g_strdup(m->connector);
-        o->mode = pref;
+        o->mode = dm_mode_copy(pref);
         o->x = right;
         o->y = 0;
         o->primary = c->outputs->len == 0;

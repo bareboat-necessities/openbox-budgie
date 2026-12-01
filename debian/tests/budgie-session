@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start the real "Budgie (Openbox Budgie)" session (budgie-session with the
+# Budgie panel, daemon and gnome-settings-daemon) and check it.
+set -e
+export OB_TEST_ARTIFACTS="${AUTOPKGTEST_ARTIFACTS:-${TMPDIR:-/tmp}}/budgie-session"
+python3 tests/session/test_budgie_session.py -v

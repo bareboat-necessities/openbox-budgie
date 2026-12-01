@@ -78,6 +78,13 @@ DmMode *dm_mode_new(gint width, gint height, gdouble refresh,
     return m;
 }
 
+DmMode *dm_mode_copy(const DmMode *m)
+{
+    DmMode *c = g_memdup2(m, sizeof(*m));
+    c->id = g_strdup(m->id);
+    return c;
+}
+
 void dm_mode_free(DmMode *m)
 {
     if (!m) return;
@@ -271,6 +278,7 @@ void dm_config_free(DmConfig *c)
     for (i = 0; i < c->outputs->len; ++i) {
         DmOutputConfig *o = g_ptr_array_index(c->outputs, i);
         g_free(o->connector);
+        dm_mode_free(o->mode);
         g_free(o);
     }
     g_ptr_array_free(c->outputs, TRUE);
@@ -528,7 +536,7 @@ DmConfig *dm_config_from_variant(DmState *s, GVariant *lms, GError **error)
 
             o = g_new0(DmOutputConfig, 1);
             o->connector = g_strdup(connector);
-            o->mode = mode;
+            o->mode = dm_mode_copy(mode);
             o->x = x;
             o->y = y;
             o->transform = transform;
@@ -591,7 +599,7 @@ DmConfig *dm_config_from_state(DmState *s)
         if (!m->current) continue;
         o = g_new0(DmOutputConfig, 1);
         o->connector = g_strdup(m->connector);
-        o->mode = m->current;
+        o->mode = dm_mode_copy(m->current);
         o->x = m->x;
         o->y = m->y;
         o->transform = m->transform;
@@ -620,7 +628,8 @@ gboolean dm_config_equal(const DmConfig *a, const DmConfig *b)
     for (i = 0; i < a->outputs->len; ++i) {
         DmOutputConfig *x = g_ptr_array_index(a->outputs, i);
         DmOutputConfig *y = find_output(b, x->connector);
-        if (!y || x->mode != y->mode || x->x != y->x || x->y != y->y ||
+        if (!y || g_strcmp0(x->mode->id, y->mode->id) || x->x != y->x ||
+            x->y != y->y ||
             x->transform != y->transform || !x->primary != !y->primary)
             return FALSE;
     }
@@ -707,7 +716,7 @@ DmConfig *dm_config_load(GKeyFile *kf, DmState *s)
         }
         o = g_new0(DmOutputConfig, 1);
         o->connector = g_strdup(keys[i]);
-        o->mode = mode;
+        o->mode = dm_mode_copy(mode);
         o->x = atoi(f[1]);
         o->y = atoi(f[2]);
         o->transform = atoi(f[3]);

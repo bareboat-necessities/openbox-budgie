@@ -115,7 +115,7 @@ obt/obt_unittests
 # Openbox Budgie
 *.po~
 /openbox/openbox-budgie
-/tools/decor-probe/decor-probe
+/tools/decor-probe/openbox-budgie-decor-probe
 /tests/unit/test-accel
 /tests/unit/test-decor
 /tests/unit/test-displayconfig
@@ -134,3 +134,6 @@ obt/obt_unittests
 /debian/openbox-budgie-session/
 /debian/tmp/
 /test-driver
+/configure~
+/po/openbox-budgie.pot
+__pycache__/

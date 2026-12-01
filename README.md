@@ -1,3 +1,115 @@
 # Openbox Budgie
 
-(see doc/)
+Openbox Budgie is a window manager for the **X11 Budgie 10.9 desktop on
+Debian 13 (trixie)**, for amd64 and arm64.  It is derived from
+[Openbox](https://github.com/danakj/openbox) and keeps Openbox's window
+management core: stacking, focus, placement, workspaces, EWMH/ICCCM, actions,
+bindings and per-application rules.  What it changes:
+
+* **GTK decorations.**  Title bars are drawn by GTK 3 through libmetacity,
+  the same GTK theme engine that draws Budgie and GNOME Flashback title
+  bars, so they match the theme set in Budgie Desktop Settings: colours,
+  fonts, button layout, light/dark variant, scale, shadows and rounded
+  corners.  Openbox themes are not used.
+* **GTK UI.**  Menus are GtkMenus, prompts are GTK dialogs, and popups and
+  the fallback window switcher are GTK windows.
+* **Client-side decorations** (GTK 3 HeaderBar, GTK 4/libadwaita) get no
+  second title bar; their shadows and resize areas are respected.
+* **Budgie integration.**  The services budgie-wm provides in the X11
+  session are implemented: workspace control for the panel, accelerator
+  grabbing and OSD for gnome-settings-daemon, the end-session dialog, display
+  configuration for the Displays panel (`org.gnome.Mutter.DisplayConfig` via
+  XRandR), screenshots, keyboard layouts, the wallpaper.  Budgie settings are
+  the authority for focus, button layout, fonts, shortcuts, workspaces,
+  tiling and more.
+* **A dedicated session**, *Budgie (Openbox Budgie)*, that runs Budgie with
+  Openbox Budgie instead of budgie-wm.  The stock Budgie session is not
+  changed.
+
+Compositing is done by a separate compositor (picom); without one everything
+still works with opaque frames.
+
+## Status
+
+Version 0.1.0.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
+implemented and tested, and the [limitations](#limitations) below.
+
+## Install
+
+Packages are built by GitHub Actions for every commit and attached to
+[releases](https://github.com/bareboat-necessities/openbox-budgie/releases)
+for `v*` tags:
+
+| Package | Architecture | Contents |
+|---|---|---|
+| `openbox-budgie` | amd64, arm64 | the window manager, compositor launcher, helper tools, default config |
+| `openbox-budgie-session` | all | the *Budgie (Openbox Budgie)* login session |
+
+Download the `.deb` files for your architecture (amd64 for 64-bit PCs, arm64
+for 64-bit ARM such as Raspberry Pi 4/5 with 64-bit Raspberry Pi OS/Debian),
+check them against `SHA256SUMS`, and install with apt so dependencies are
+resolved:
+
+    sha256sum -c --ignore-missing SHA256SUMS
+    sudo apt install ./openbox-budgie_*_amd64.deb ./openbox-budgie-session_*_all.deb
+
+Builds from a pull request or branch are in the workflow run's artifacts
+(`openbox-budgie-<version>-amd64`, `...-arm64`); they are snapshots, versioned
+`0.1.0~git<date>.<commit>-1`.
+
+The packages install next to Debian's `openbox` and `budgie-desktop`
+without conflicts and do not change the default session or window manager.
+
+## Use
+
+1. Log out.
+2. On the login screen choose the session **Budgie (Openbox Budgie)**
+   (LightDM: the session menu; GDM: the gear icon).
+3. Log in.
+
+To go back, choose **Budgie Desktop** on the login screen.  To remove:
+`sudo apt remove openbox-budgie-session openbox-budgie`.
+
+Outside the Budgie session you can run `openbox-budgie` as a standalone
+window manager (`openbox-budgie --replace`), or force Budgie integration
+with `--budgie`.
+
+## Configuration
+
+Openbox Budgie reads `~/.config/openbox-budgie/rc.xml` (defaults in
+`/etc/xdg/openbox-budgie/`).  It never touches `~/.config/openbox`; import
+an Openbox setup explicitly with
+
+    openbox-budgie --import-openbox-config
+
+In the Budgie session, Budgie Desktop Settings win over rc.xml where both
+describe the same thing.  See [doc/CONFIGURATION.md](doc/CONFIGURATION.md).
+
+## Limitations
+
+* X11 only; Budgie 10.10 and later (Wayland) are not supported.
+* No animations, window previews or other Magpie compositor effects.
+* No fractional scaling, underscan or night light in display settings
+  (integer scale 1 and 2 are supported).
+* Multi-monitor arrangement, rotation and hotplug are implemented with
+  XRandR and tested against a virtual X server, but not yet on real
+  hardware; the same holds for touch input and Raspberry Pi GPUs.
+* Budgie panel behaviour on real screens (autohide, popovers, task list) was
+  only validated in a headless session.
+
+## Documentation
+
+* [Architecture](doc/ARCHITECTURE.md)
+* [Feature and compatibility matrix](doc/COMPATIBILITY.md)
+* [Configuration and precedence](doc/CONFIGURATION.md)
+* [Budgie, display, compositor and input integration](doc/INTEGRATION.md)
+* [Development, packaging, CI and releases](doc/DEVELOPMENT.md)
+* [Testing](doc/TESTING.md)
+* [Troubleshooting](doc/TROUBLESHOOTING.md)
+* [Upstream provenance, licensing and updates](doc/UPSTREAM.md)
+
+## License
+
+GPL-2.0-or-later, like Openbox.  See `COPYING` and
+[doc/UPSTREAM.md](doc/UPSTREAM.md).  Openbox Budgie is not affiliated with
+the Openbox or Budgie projects.

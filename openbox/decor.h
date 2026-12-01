@@ -183,6 +183,10 @@ typedef struct {
     gint         scale;            /*!< integer window scaling factor */
     gdouble      dpi;              /*!< font DPI */
     gboolean     prefer_dark;      /*!< default to the dark variant */
+    /*! GTK's interface font and icon theme: when they change the theme's
+      cached styles (title font metrics, fallback icon) are rebuilt */
+    const gchar *gtk_font;
+    const gchar *icon_theme;
 } ObDecorSettings;
 
 /*! Initialize the decoration backend.  GTK must already be initialized. */

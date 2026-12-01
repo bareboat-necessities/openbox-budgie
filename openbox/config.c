@@ -1177,7 +1177,7 @@ void config_startup(ObtXmlInst *i)
     config_titlebar_font = NULL;
     config_decor_min_border = 4;
     config_edge_tiling = FALSE;
-    config_compositor_command = NULL;
+    config_compositor_command = g_strdup("openbox-budgie-compositor");
 
     obt_xml_register(i, "theme", parse_theme, NULL);
     obt_xml_register(i, "compositor", parse_compositor, NULL);

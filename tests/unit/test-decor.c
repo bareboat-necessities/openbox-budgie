@@ -1,6 +1,11 @@
 /* Tests of the GTK/libmetacity decoration backend and of geometry-driven
    hit testing.  Needs an X display for GTK (run under xvfb-run); skips
    with status 77 without one. */
+/* Release builds define G_DISABLE_ASSERT (m4/openbox.m4), which would make
+   the GLib test macros no-ops; the tests always need them. */
+#undef G_DISABLE_ASSERT
+#undef NDEBUG
+
 #include "openbox/decor.h"
 #include <gtk/gtk.h>
 #include <string.h>

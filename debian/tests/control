@@ -1,0 +1,60 @@
+# Smoke test of the installed packages: start the installed window manager
+# in a private Xvfb/D-Bus session and check that it manages windows.
+Tests: smoke
+Depends: openbox-budgie,
+         openbox-budgie-session,
+         dbus-daemon,
+         python3,
+         python3-xlib,
+         x11-utils,
+         xauth,
+         xvfb,
+Restrictions: allow-stderr
+
+# The integration suite (window management, GTK decorations, toolkit
+# clients, GTK menus, Budgie D-Bus services, display configuration)
+# against the installed packages.
+Tests: integration
+Depends: openbox-budgie,
+         openbox-budgie-session,
+         dbus-daemon,
+         dconf-cli,
+         dconf-service,
+         gir1.2-adw-1,
+         gir1.2-gtk-3.0,
+         gir1.2-gtk-4.0,
+         gsettings-desktop-schemas,
+         imagemagick,
+         libglib2.0-bin,
+         mutter-common,
+         picom,
+         python3,
+         python3-gi,
+         python3-xlib,
+         x11-utils,
+         x11-xserver-utils,
+         xauth,
+         xdotool,
+         xserver-xorg-core,
+         xserver-xorg-video-dummy,
+         xsettingsd,
+         xterm,
+         xvfb,
+Restrictions: allow-stderr, needs-root
+
+# Start the real "Budgie (Openbox Budgie)" session with budgie-session
+# and check that the panel, daemon and window manager services come up.
+Tests: budgie-session
+Depends: openbox-budgie-session,
+         budgie-desktop,
+         dbus-daemon,
+         dbus-system-bus-common,
+         dbus-x11,
+         imagemagick,
+         libglib2.0-bin,
+         python3,
+         python3-xlib,
+         x11-utils,
+         xauth,
+         xvfb,
+Restrictions: allow-stderr, needs-root

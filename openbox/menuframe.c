@@ -122,8 +122,10 @@ void menu_frame_free(ObMenuFrame *self)
         self->menu->hide_func(self, self->menu->data);
 
     if (self->widget && !self->parent) {
-        /* top-level menus own their widget; submenus belong to the item */
+        /* top-level menus own a reference to their widget; submenus belong
+           to their menu item */
         gtk_widget_destroy(GTK_WIDGET(self->widget));
+        g_object_unref(self->widget);
     }
     self->widget = NULL;
     free_entries(self);
@@ -423,6 +425,8 @@ static gboolean update_model(ObMenuFrame *self)
     if (self->menu->update_func)
         if (!self->menu->update_func(self, self->menu->data))
             return FALSE;
+    /* submenus added by name (client menu, menu.xml) are linked lazily */
+    menu_find_submenus(self->menu);
     return TRUE;
 }
 
@@ -529,7 +533,6 @@ gboolean menu_frame_show_topmenu(ObMenuFrame *self, const GravityPoint *pos,
         return FALSE;
     }
     build_items(self);
-    g_object_unref(self->widget); /* the toplevel window keeps it alive */
 
     gtk_widget_show_all(GTK_WIDGET(self->widget));
     gtk_widget_get_preferred_size(GTK_WIDGET(self->widget), NULL, &req);

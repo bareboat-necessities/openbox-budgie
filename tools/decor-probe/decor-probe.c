@@ -11,11 +11,12 @@
    See the COPYING file for a copy of the GNU General Public License.
 */
 
-/* Prints the decoration geometry produced by the GTK/libmetacity backend
+/* openbox-budgie-decor-probe: prints the decoration geometry produced by the GTK/libmetacity backend
    for a set of frame states and optionally renders sample frames to PNG.
 
-   usage: decor-probe [--theme NAME] [--scale N] [--composited]
-                      [--layout L] [--font F] [--png DIR]               */
+   It uses the same backend as the window manager, so it shows what a theme
+   gives (useful when troubleshooting themes) and the test-suite uses it to
+   find buttons.  See --help. */
 
 #include "openbox/decor.h"
 
@@ -64,7 +65,7 @@ int main(int argc, char **argv)
     const gchar *png = NULL;
     GError *e = NULL;
     guint i;
-    gint a;
+    gint a, cw = 400, ch = 240;
 
     memset(&s, 0, sizeof(s));
     s.scale = 1;
@@ -84,6 +85,15 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--rtl")) s.rtl = TRUE;
         else if (!strcmp(argv[a], "--dark")) s.prefer_dark = TRUE;
         else if (!strcmp(argv[a], "--png") && a + 1 < argc) png = argv[++a];
+        else if (!strcmp(argv[a], "--client") && a + 1 < argc)
+            sscanf(argv[++a], "%dx%d", &cw, &ch);
+        else if (!strcmp(argv[a], "--help")) {
+            printf("usage: openbox-budgie-decor-probe [--theme NAME] "
+                   "[--scale N] [--composited] [--rtl] [--dark]\n"
+                   "       [--layout LAYOUT] [--font PANGO-FONT] "
+                   "[--client WxH] [--png DIR]\n");
+            return 0;
+        }
     }
 
     if (!decor_startup(&s, &e)) {
@@ -96,7 +106,7 @@ int main(int argc, char **argv)
         ObDecorGeometry g;
         gint b;
 
-        decor_measure(&st, 400, 240, &g);
+        decor_measure(&st, cw, ch, &g);
         printf("    {\"state\": \"%s\", \"visible\": [%d,%d,%d,%d], "
                "\"invisible\": [%d,%d,%d,%d], \"resize\": [%d,%d,%d,%d], "
                "\"size\": [%d,%d], \"title\": [%d,%d,%d,%d], "
@@ -121,7 +131,7 @@ int main(int argc, char **argv)
             gchar *path;
             ObDecorRect c;
 
-            decor_draw(cr, &st, 400, 240, "Openbox Budgie — decoration probe",
+            decor_draw(cr, &st, cw, ch, "Openbox Budgie — decoration probe",
                        hover_close, NULL, NULL);
             /* paint a client stand-in */
             decor_client_rect(&g, &c);

@@ -34,8 +34,11 @@ bin_PROGRAMS = \
 	openbox/openbox-budgie
 
 noinst_PROGRAMS = \
-	obt/obt_unittests \
-	tools/decor-probe/decor-probe
+	obt/obt_unittests
+
+# a diagnostic helper: prints the GTK decoration geometry for a theme
+helper_PROGRAMS = \
+	tools/decor-probe/openbox-budgie-decor-probe
 
 check_PROGRAMS = \
 	tests/unit/test-decor \
@@ -53,10 +56,8 @@ dist_helper_SCRIPTS = \
 	data/autostart/openbox-budgie-xdg-autostart \
 	data/compositor/openbox-budgie-compositor
 
-dist_rc_SCRIPTS = \
-	data/environment
-
-nodist_rc_SCRIPTS = \
+# run with sh by openbox-budgie-autostart, not executed directly
+nodist_rc_DATA = \
 	data/autostart/autostart
 
 ## obrender: retained privately for client icon storage/caching (RrImage) and
@@ -356,15 +357,15 @@ openbox_openbox_budgie_SOURCES = \
 ## decor-probe: prints GTK/libmetacity decoration measurements and renders
 ## sample frames.  Used for the renderer evaluation and by the test-suite.
 
-tools_decor_probe_decor_probe_CPPFLAGS = \
+tools_decor_probe_openbox_budgie_decor_probe_CPPFLAGS = \
 	$(AM_CPPFLAGS) \
 	$(GTK_CFLAGS) \
 	$(METACITY_CFLAGS)
-tools_decor_probe_decor_probe_LDADD = \
+tools_decor_probe_openbox_budgie_decor_probe_LDADD = \
 	$(GTK_LIBS) \
 	$(METACITY_LIBS) \
 	$(GLIB_LIBS)
-tools_decor_probe_decor_probe_SOURCES = \
+tools_decor_probe_openbox_budgie_decor_probe_SOURCES = \
 	tools/decor-probe/decor-probe.c \
 	openbox/decor.c \
 	openbox/decor_metacity.c \
@@ -431,6 +432,7 @@ obt_obt_unittests_SOURCES = \
 ## data ##
 
 dist_rc_DATA = \
+	data/environment \
 	data/rc.xml \
 	data/menu.xml \
 	data/picom.conf
@@ -487,13 +489,11 @@ dist_noinst_DATA = \
 	doc/openbox-budgie-session.1.in \
 	tests/README.md
 
+# COPYING and the upstream CHANGELOG are installed by the packaging
 dist_doc_DATA = \
-	COMPLIANCE \
-	README \
 	README.md \
 	AUTHORS \
-	CHANGELOG \
-	COPYING \
+	COMPLIANCE \
 	doc/rc-mouse-focus.xml
 
 nodist_man_MANS = \
@@ -501,7 +501,10 @@ nodist_man_MANS = \
 	doc/openbox-budgie-session.1
 
 EXTRA_DIST = \
-	config.rpath
+	config.rpath \
+	CHANGELOG \
+	COPYING \
+	README
 
 CLEANFILES = \
 	$(nodist_man_MANS) \

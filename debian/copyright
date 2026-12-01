@@ -1,0 +1,65 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: openbox-budgie
+Upstream-Contact: https://github.com/bareboat-necessities/openbox-budgie/issues
+Source: https://github.com/bareboat-necessities/openbox-budgie
+Comment: Openbox Budgie is derived from Openbox
+ (https://github.com/danakj/openbox, commit
+ 3a2fbc65186c54855915490ec3d0b4b2ddc079ea).  Files changed or added by
+ Openbox Budgie carry an additional copyright line.
+
+Files: *
+Copyright: 2002-2015 Dana Jansens <danakj@orodu.net>
+           2004-2015 Mikael Magnusson <mikachu@gmail.com>
+           Openbox contributors (see AUTHORS)
+           2026 Openbox Budgie contributors
+License: GPL-2+
+
+Files: openbox/accel.*
+       openbox/budgie/*
+       openbox/compositor.*
+       openbox/configimport.*
+       openbox/decor.*
+       openbox/decor_metacity.c
+       openbox/gtkui.*
+       openbox/actions/budgie.c
+       openbox/actions/tile.c
+       tools/*
+       tests/*
+       data/session/*
+       data/compositor/*
+       data/picom.conf
+       doc/*.md
+       debian/*
+Copyright: 2026 Openbox Budgie contributors
+License: GPL-2+
+
+Files: po/*
+Copyright: Openbox translators (see the individual files)
+License: GPL-2+
+
+Files: install-sh
+Copyright: 1991 Massachusetts Institute of Technology
+License: X11
+ Permission to use, copy, modify, distribute, and sell this software and its
+ documentation for any purpose is hereby granted without fee, provided that
+ the above copyright notice appear in all copies and that both that
+ copyright notice and this permission notice appear in supporting
+ documentation, and that the name of M.I.T. not be used in advertising or
+ publicity pertaining to distribution of the software without specific,
+ written prior permission.  M.I.T. makes no representations about the
+ suitability of this software for any purpose.  It is provided "as is"
+ without express or implied warranty.
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ version 2 can be found in "/usr/share/common-licenses/GPL-2".

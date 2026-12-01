@@ -1,4 +1,4 @@
-#
+# shellcheck shell=sh
 # These things are run when Openbox Budgie is started standalone through
 # openbox-budgie-autostart (not in the Budgie session, where
 # budgie-session starts the desktop components).  You may place a similar

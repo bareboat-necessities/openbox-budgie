@@ -1,0 +1,19 @@
+#!/bin/sh
+# Installed-package smoke test: version output and a few window management
+# checks with the installed executable in an isolated Xvfb/D-Bus session.
+set -e
+openbox-budgie --version
+openbox-budgie --help >/dev/null
+test -x /usr/libexec/openbox-budgie/openbox-budgie-decor-probe
+test -f /etc/xdg/openbox-budgie/rc.xml
+test -f /usr/share/xsessions/openbox-budgie.desktop
+test -f /usr/share/gnome-session/sessions/org.openbox_budgie.BudgieSession.session
+
+export OB_BUDGIE_WM=/usr/bin/openbox-budgie
+export OB_TEST_ARTIFACTS="${AUTOPKGTEST_ARTIFACTS:-${TMPDIR:-/tmp}}/smoke"
+cd tests/integration
+python3 -m unittest -v \
+    test_wm.WindowManagement.test_manage_unmanage \
+    test_wm.WindowManagement.test_focus_and_stacking \
+    test_wm.WindowManagement.test_maximize_respects_workarea \
+    test_wm.WindowManagement.test_fullscreen

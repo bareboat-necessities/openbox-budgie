@@ -1,0 +1,299 @@
+"""Budgie mode: D-Bus services with observable outcomes, Budgie settings
+as the authority, shortcuts with one owner per key."""
+
+import os
+import time
+import unittest
+
+from Xlib import X
+
+from obtest import SessionTest, wait_for
+
+SHELL = ("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell")
+BUDGIEWM = ("org.budgie_desktop.BudgieWM", "/org/budgie_desktop/BudgieWM",
+            "org.budgie_desktop.BudgieWM")
+
+
+def V(fmt, *args):
+    from gi.repository import GLib
+    return GLib.Variant(fmt, args)
+
+
+def got_delete(s, win, timeout=4):
+    end = time.time() + timeout
+    while time.time() < end:
+        while s.d.pending_events():
+            e = s.d.next_event()
+            if (e.type == X.ClientMessage and e.window.id == win.id and
+                    e.data[1][0] == s.atom("WM_DELETE_WINDOW")):
+                return True
+        time.sleep(0.05)
+    return False
+
+
+class BudgieServices(SessionTest):
+    budgie = True
+
+    def test_services_registered(self):
+        s = self.s
+        for name in ("org.gnome.Shell", "org.budgie_desktop.BudgieWM",
+                     "org.gnome.Mutter.DisplayConfig",
+                     "org.buddiesofbudgie.BudgieScreenshot"):
+            wait_for(lambda: s.dbus_has_owner(name), what=name)
+        # only the implemented members are exported
+        xml = s.call("org.gnome.Shell", "/org/gnome/Shell",
+                     "org.freedesktop.DBus.Introspectable", "Introspect",
+                     None, "(s)").unpack()[0]
+        self.assertIn("GrabAccelerators", xml)
+        self.assertNotIn("FocusSearch", xml)
+        self.assertNotIn("Eval", xml)
+
+    def test_workspaces_via_budgiewm(self):
+        s = self.s
+        n0 = s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0]
+        idx = s.call(*BUDGIEWM, "AppendNewWorkspace", V("(u)", 0),
+                     "(i)").unpack()[0]
+        self.assertEqual(idx, n0)
+        wait_for(lambda: s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0] == n0 + 1,
+                 what="a new workspace")
+        wait_for(lambda: s.gsettings_get("org.gnome.desktop.wm.preferences",
+                                         "num-workspaces") == str(n0 + 1),
+                 what="num-workspaces written")
+        # a window on the second workspace moves to the first when the
+        # second is removed
+        w = s.create_window("ws1", 300, 200)
+        s.client_message(w, "_NET_WM_DESKTOP", [1, 2])
+        s.settle(0.4)
+        self.assertEqual(s.prop(w, "_NET_WM_DESKTOP"), [1])
+        s.call(*BUDGIEWM, "RemoveWorkspaceByIndex", V("(iu)", 1, 0))
+        wait_for(lambda: s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0] == n0,
+                 what="workspace removal")
+        self.assertEqual(s.prop(w, "_NET_WM_DESKTOP"), [0])
+        # budgie-wm caps workspaces at 8
+        for _ in range(10):
+            last = s.call(*BUDGIEWM, "AppendNewWorkspace", V("(u)", 0),
+                          "(i)").unpack()[0]
+        self.assertEqual(last, -1)
+        self.assertEqual(s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0], 8)
+
+    def test_num_workspaces_setting(self):
+        s = self.s
+        s.gsettings_set("org.gnome.desktop.wm.preferences", "num-workspaces",
+                        "3")
+        wait_for(lambda: s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0] == 3,
+                 what="num-workspaces applied")
+
+    def test_store_restore_focus(self):
+        s = self.s
+        a = s.create_window("A", 300, 200)
+        b = s.create_window("B", 300, 200)
+        s.activate(a)
+        s.call(*BUDGIEWM, "StoreFocused")
+        s.activate(b)
+        self.assertEqual(s.active_window(), b.id)
+        s.call(*BUDGIEWM, "RestoreFocused")
+        wait_for(lambda: s.active_window() == a.id, what="restored focus")
+
+    def test_accelerators(self):
+        from gi.repository import Gio
+        s = self.s
+        got = []
+        s.bus().signal_subscribe("org.gnome.Shell", "org.gnome.Shell",
+                                 "AcceleratorActivated", "/org/gnome/Shell",
+                                 None, Gio.DBusSignalFlags.NONE,
+                                 lambda *a: got.append(a[5].unpack()))
+        action = s.call(*SHELL, "GrabAccelerator",
+                        V("(suu)", "<Super>F7", 0, 0), "(u)").unpack()[0]
+        self.assertGreater(action, 0)
+        # several at once; a key the window manager uses is refused (0)
+        actions = s.call(*SHELL, "GrabAccelerators",
+                         V("(a(suu))", [("XF86AudioMute", 0, 0),
+                                        ("<Super>d", 0, 0),
+                                        ("<Super>F7", 0, 0)]),
+                         "(au)").unpack()[0]
+        self.assertGreater(actions[0], 0)
+        self.assertEqual(actions[1], 0, "a WM shortcut was given away")
+        self.assertEqual(actions[2], 0, "the same key was granted twice")
+        s.settle(0.3)
+        s.xdotool("key", "super+F7")
+        end = time.time() + 3
+        while time.time() < end and not got:
+            s.pump(0.1)
+        self.assertTrue(got, "AcceleratorActivated not emitted")
+        self.assertEqual(got[0][0], action)
+        self.assertIn("timestamp", got[0][1])
+        # a different client may not ungrab it
+        r = s.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
+                   "--object-path", "/org/gnome/Shell", "--method",
+                   "org.gnome.Shell.UngrabAccelerator", str(action)])
+        self.assertIn("false", r.stdout)
+        # the owner can
+        self.assertTrue(s.call(*SHELL, "UngrabAccelerator",
+                               V("(u)", action), "(b)").unpack()[0])
+
+    def test_accelerators_released_when_client_leaves(self):
+        s = self.s
+        # gdbus call disconnects right after the call: its grab is released
+        r = s.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
+                   "--object-path", "/org/gnome/Shell", "--method",
+                   "org.gnome.Shell.GrabAccelerator", "<Super>F8", "0", "0"])
+        self.assertNotIn("(uint32 0,)", r.stdout)
+        s.settle(0.5)
+        action = s.call(*SHELL, "GrabAccelerator",
+                        V("(suu)", "<Super>F8", 0, 0), "(u)").unpack()[0]
+        self.assertGreater(action, 0, "a departed client kept its key")
+
+    def test_show_osd_without_budgie_osd(self):
+        s = self.s
+        from gi.repository import GLib
+        s.call(*SHELL, "ShowOSD",
+               V("(a{sv})", {"icon": GLib.Variant(
+                   "s", "audio-volume-high-symbolic")}))
+        self.assertTrue(s.wm_alive())
+
+    def test_end_session_dialog_fallback(self):
+        from gi.repository import Gio
+        s = self.s
+        got = []
+        s.bus().signal_subscribe(None, "org.gnome.SessionManager.EndSessionDialog",
+                                 None, "/org/gnome/SessionManager/EndSessionDialog",
+                                 None, Gio.DBusSignalFlags.NONE,
+                                 lambda *a: got.append(a[4]))
+        s.call("org.gnome.Shell", "/org/gnome/SessionManager/EndSessionDialog",
+               "org.gnome.SessionManager.EndSessionDialog", "Open",
+               V("(uuuao)", 0, 0, 60, []))
+        # without budgie-daemon a GTK dialog asks the user
+        r = wait_for(lambda: s.xdotool("search", "--name", "^End Session$")
+                     .stdout.strip(), what="fallback dialog")
+        s.screenshot("end-session")
+        s.call("org.gnome.Shell", "/org/gnome/SessionManager/EndSessionDialog",
+               "org.gnome.SessionManager.EndSessionDialog", "Close")
+        end = time.time() + 3
+        while time.time() < end and "Closed" not in got:
+            s.pump(0.1)
+        self.assertIn("Closed", got)
+
+    def test_screenshot_service(self):
+        s = self.s
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "Screenshot", V("(bbs)", False, False, "obtest-shot"),
+                          "(bs)").unpack()
+        self.assertTrue(ok)
+        self.assertTrue(os.path.exists(used), used)
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()),
+                         (s.d.screen().width_in_pixels,
+                          s.d.screen().height_in_pixels))
+        os.unlink(used)
+        w = s.create_window("shot", 320, 200)
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "ScreenshotWindow",
+                          V("(bbbs)", False, False, False, "obtest-win"),
+                          "(bs)").unpack()
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()), (320, 200))
+        os.unlink(used)
+
+
+class BudgieSettings(SessionTest):
+    budgie = True
+
+    def test_titlebar_font_setting(self):
+        s = self.s
+        w = s.create_window("font", 400, 240)
+        top = s.extents(w)[2]
+        s.gsettings_set("org.gnome.desktop.wm.preferences",
+                        "titlebar-uses-system-font", "false")
+        s.gsettings_set("org.gnome.desktop.wm.preferences", "titlebar-font",
+                        "'Sans Bold 22'")
+        wait_for(lambda: s.extents(w)[2] > top, what="taller titlebar")
+
+    def test_shortcut_setting_overrides_rcxml(self):
+        s = self.s
+        # rc.xml binds W-F12 to Execute; the setting takes the key over
+        s.gsettings_set("org.gnome.desktop.wm.keybindings",
+                        "switch-to-workspace-3", "['<Super>F12']")
+        s.settle(1.0)  # reconfigure
+        s.xdotool("key", "super+F12")
+        wait_for(lambda: s.root_prop("_NET_CURRENT_DESKTOP")[0] == 2,
+                 what="workspace 3 via the setting")
+        # and a WM action setting
+        w = s.create_window("close key", 300, 200)
+        s.gsettings_set("org.gnome.desktop.wm.keybindings", "close",
+                        "['<Alt>F9']")
+        s.settle(1.0)
+        s.activate(w)
+        s.xdotool("key", "alt+F9")
+        self.assertTrue(got_delete(s, w), "close shortcut setting not used")
+
+    def test_edge_tiling_setting(self):
+        s = self.s
+        s.gsettings_set("org.gnome.mutter", "edge-tiling", "true")
+        w = s.create_window("tile", 400, 240)
+        vx, vy, vw, vh = s.visible_geometry(w)
+        s.xdotool("mousemove", vx + 100, vy + 12, "mousedown", 1)
+        for x in range(vx + 100, -1, -40):
+            s.xdotool("mousemove", max(x, 0), vy + 12)
+            time.sleep(0.02)
+        s.xdotool("mousemove", 0, 300)
+        time.sleep(0.3)
+        s.screenshot("tile-preview")
+        s.xdotool("mouseup", 1)
+        s.settle(0.6)
+        wa = s.workarea()
+        self.assertEqual(s.visible_geometry(w),
+                         (wa[0], wa[1], wa[2] // 2, wa[3]))
+
+    def test_attach_modal_dialogs(self):
+        from Xlib import Xatom
+        s = self.s
+        s.gsettings_set("org.gnome.mutter", "attach-modal-dialogs", "true")
+        parent = s.create_window("attach parent", 600, 400)
+        dlg = s.create_window("attached", 200, 100, transient=parent,
+                              type_atom="_NET_WM_WINDOW_TYPE_DIALOG",
+                              map=False)
+        dlg.change_property(s.atom("_NET_WM_STATE"), Xatom.ATOM, 32,
+                            [s.atom("_NET_WM_STATE_MODAL")])
+        dlg.map()
+        s.wait_managed(dlg)
+        px, py, pw, ph = s.visible_geometry(parent)
+        dx, dy, dw, dh = s.visible_geometry(dlg)
+        self.assertEqual(dx, px + (pw - dw) // 2, "not centred on the parent")
+        self.assertEqual(dy, py + s.extents(parent)[2],
+                         "not attached below the parent's titlebar")
+        # moving the parent moves the dialog
+        s.client_message(parent, "_NET_MOVERESIZE_WINDOW",
+                         [(1 << 8) | (1 << 9) | 1, px + 50, py + 30, 0, 0])
+        s.settle(0.6)
+        self.assertEqual(s.visible_geometry(dlg)[:2], (dx + 50, dy + 30))
+
+    def test_center_new_windows(self):
+        s = self.s
+        s.gsettings_set("org.gnome.mutter", "center-new-windows", "true")
+        w = s.create_window("centered", 400, 240)
+        vx, vy, vw, vh = s.visible_geometry(w)
+        wa = s.workarea()
+        self.assertAlmostEqual(vx + vw / 2, wa[0] + wa[2] / 2, delta=1)
+        self.assertAlmostEqual(vy + vh / 2, wa[1] + wa[3] / 2, delta=1)
+
+    def test_button_layout_setting(self):
+        s = self.s
+        w = s.create_window("layout", 400, 240)
+        before = s.screenshot("layout-before")
+        s.gsettings_set("org.gnome.desktop.wm.preferences", "button-layout",
+                        "'close,minimize:'")
+        s.settle(0.8)
+        after = s.screenshot("layout-after")
+        r = s.run(["compare", "-metric", "AE", before, after, "null:"])
+        self.assertGreater(float((r.stderr or "0").split()[0]), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

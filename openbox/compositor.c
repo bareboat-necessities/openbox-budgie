@@ -17,6 +17,8 @@
 */
 
 #include "compositor.h"
+
+#include <string.h>
 #include "openbox.h"
 #include "config.h"
 #include "debug.h"
@@ -100,6 +102,20 @@ static void start_helper(void)
                   config_compositor_command, e->message);
         g_clear_error(&e);
         return;
+    }
+    /* the shipped launcher lives in the helper directory, which is not in
+       PATH: look there for commands PATH does not have */
+    if (argv[0] && !strchr(argv[0], '/')) {
+        gchar *found = g_find_program_in_path(argv[0]);
+        if (!found) {
+            gchar *helper_path = g_build_filename(HELPERDIR, argv[0], NULL);
+            if (g_file_test(helper_path, G_FILE_TEST_IS_EXECUTABLE)) {
+                g_free(argv[0]);
+                argv[0] = helper_path;
+            } else
+                g_free(helper_path);
+        }
+        g_free(found);
     }
     if (!g_spawn_async(NULL, argv, NULL,
                        G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
