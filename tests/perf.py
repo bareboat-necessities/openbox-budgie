@@ -60,7 +60,8 @@ def wm_pid(parent):
                              capture_output=True, text=True).stdout.split()
         for pid in out:
             try:
-                if "dbus" not in os.readlink(f"/proc/{pid}/exe"):
+                exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+                if exe != "dbus-daemon":
                     return int(pid)
             except OSError:
                 pass

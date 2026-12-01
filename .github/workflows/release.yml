@@ -96,7 +96,9 @@ jobs:
           # the files to it and keep its title; add the notes if it has none.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*
-            if [ -z "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body | tr -d '[:space:]')" ]; then
+            # a failed lookup stops the job (set -e) instead of looking empty
+            body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+            if [ -z "${body//[[:space:]]/}" ]; then
               gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
             fi
           else
