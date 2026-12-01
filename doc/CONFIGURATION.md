@@ -9,6 +9,7 @@ in its own directories:
 | system defaults | `/etc/xdg/openbox-budgie/rc.xml`, `menu.xml`, `picom.conf` |
 | stored display layouts | `~/.config/openbox-budgie/monitors.ini` |
 | standalone autostart | `~/.config/openbox-budgie/autostart` |
+| session environment variables | `/etc/xdg/openbox-budgie/environment`, then `~/.config/openbox-budgie/environment` (read by `openbox-budgie-session`) |
 
 `openbox-budgie --reconfigure` reloads the configuration.
 

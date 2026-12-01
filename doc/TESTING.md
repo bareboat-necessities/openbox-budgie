@@ -60,14 +60,27 @@ display manager.
 
 ## Performance observations
 
-Measured in the CI-equivalent container (Xvfb, no GPU, amd64, 2 vCPU),
-compared with upstream Openbox 3.7 built from the same base commit; the
-numbers are indicative, not hardware benchmarks:
+`tests/perf.py` measurement (Xvfb 1920x1080, no GPU, no compositor, 20
+plain X11 windows, both built `-O2` from the same base commit on Debian 13
+amd64 in a container; a single run, indicative only, not a hardware
+benchmark):
 
-* Idle: no timers or wakeups beyond upstream's when no settings change;
-  GTK and the separate GDK display connection are idle.
-* Memory: the GTK/libmetacity stack adds roughly 15–20 MB RSS over upstream
-  Openbox (which uses ~5 MB) — about the same as any GTK 3 process.
-* Decorations are rendered once per frame state and size and cached as
-  pixmaps; moving a window does not re-render, resizing re-renders the
-  frame strips (sub-millisecond per frame at 1080p in the measurements).
+| Metric | Openbox 3.7 | Openbox Budgie |
+|---|---|---|
+| Idle CPU over 20 s, 20 windows | 0.00 s | 0.00 s |
+| Context switches while idle (20 s) | 0 | 0 |
+| RSS after start | 18 MB | 84 MB |
+| RSS with 20 windows | 19 MB | 86 MB |
+| Client resize round trip (request → ConfigureNotify) | 0.63 ms | 3.1 ms |
+| WM CPU for 300 resizes | 0.04 s | 0.85 s |
+| Client move round trip | 0.48 ms | 0.78 ms |
+| WM CPU for 300 moves | 0.01 s | 0.12 s |
+
+* Idle cost is the same as upstream: no timers or wakeups.
+* Memory: GTK 3, libmetacity's theme, icon and font caches add about
+  65 MB RSS (shared libraries included).
+* Resizing re-renders the frame through GTK/cairo (about 3 ms of CPU per
+  frame size on this machine); moves do not re-render.  Interactive resizes
+  are limited by the client's own redraw in practice, but on slow ARM
+  hardware this is the cost to watch.  Rendered frames are cached per
+  state and size.
