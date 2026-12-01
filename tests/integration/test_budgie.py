@@ -201,6 +201,14 @@ class BudgieServices(SessionTest):
         self.assertEqual((pb.get_width(), pb.get_height()),
                          (s.d.screen().width_in_pixels,
                           s.d.screen().height_in_pixels))
+        # the pixels are the screen's
+        px = pb.get_pixels()
+        stride, n = pb.get_rowstride(), pb.get_n_channels()
+        for x, y in ((5, 5), (pb.get_width() // 2, pb.get_height() // 2)):
+            raw = s.root.get_image(x, y, 1, 1, X.ZPixmap, 0xffffffff).data
+            want = (raw[2], raw[1], raw[0])          # BGRX
+            off = y * stride + x * n
+            self.assertEqual(tuple(px[off:off + 3]), want, (x, y))
         os.unlink(used)
         w = s.create_window("shot", 320, 200)
         ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
@@ -305,6 +313,69 @@ class BudgieSettings(SessionTest):
         after = s.screenshot("layout-after")
         r = s.run(["compare", "-metric", "AE", before, after, "null:"])
         self.assertGreater(float((r.stderr or "0").split()[0]), 100)
+
+
+
+def root_pixmap_pixel(s, x, y):
+    """(r, g, b) of the desktop background pixmap at (x, y), or None."""
+    pid = s.root_prop("_XROOTPMAP_ID")
+    if not pid:
+        return None
+    pix = s.d.create_resource_object("pixmap", pid[0])
+    raw = pix.get_image(x, y, 1, 1, X.ZPixmap, 0xffffffff).data
+    return (raw[2], raw[1], raw[0])
+
+
+def mappings(pid):
+    with open("/proc/%d/maps" % pid) as f:
+        return [l.split()[-1] for l in f if len(l.split()) >= 6]
+
+
+class BudgieBackgroundAndMemory(SessionTest):
+    budgie = True
+
+    def test_background_color_and_picture(self):
+        s = self.s
+        bg = "org.gnome.desktop.background"
+        s.gsettings_set(bg, "picture-options", "'none'")
+        s.gsettings_set(bg, "color-shading-type", "'solid'")
+        s.gsettings_set(bg, "primary-color", "'#123456'")
+        wait_for(lambda: root_pixmap_pixel(s, 100, 100) == (0x12, 0x34, 0x56),
+                 what="the solid background colour")
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        path = os.path.join(s.tmp, "wallpaper.png")
+        pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 32, 32)
+        pb.fill(0xc81e32ff)
+        pb.savev(path, "png", [], [])
+        s.gsettings_set(bg, "picture-uri", "'file://%s'" % path)
+        s.gsettings_set(bg, "picture-options", "'stretched'")
+        wait_for(lambda: root_pixmap_pixel(s, 300, 200) == (0xc8, 0x1e, 0x32),
+                 what="the background picture")
+
+    def test_no_gl_stack_or_lingering_shared_memory(self):
+        # The window manager draws nothing with OpenGL: GDK's GLX setup
+        # mapped Mesa and LLVM (~50 MB).  Wallpaper and screenshots went
+        # through cairo-xlib, which kept MIT-SHM segments of screen size.
+        s = self.s
+        s.gsettings_set("org.gnome.desktop.background", "primary-color",
+                        "'#203040'")
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "Screenshot", V("(bbs)", False, False, "obtest-mem"),
+                          "(bs)").unpack()
+        self.assertTrue(ok)
+        os.unlink(used)
+        s.settle(0.5)
+        maps = mappings(s.wm.pid)
+        # (libepoxy itself is linked by GTK and loads GL only on demand)
+        for lib in ("libGL.so", "libGLX", "libEGL", "libLLVM", "libgallium"):
+            self.assertFalse([m for m in maps if lib in m],
+                             "%s is mapped into the window manager" % lib)
+        self.assertFalse([m for m in maps if m.startswith("/SYSV")],
+                         "a shared memory segment was left mapped")
 
 
 if __name__ == "__main__":
