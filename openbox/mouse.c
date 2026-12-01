@@ -404,6 +404,29 @@ gboolean mouse_bind(const gchar *buttonstr, ObFrameContext context,
     return TRUE;
 }
 
+void mouse_unbind_button(const gchar *buttonstr, ObFrameContext context,
+                         ObMouseAction mact)
+{
+    guint state = 0, button = 0;
+    GSList *it, *jt;
+
+    if (!translate_button(buttonstr, &state, &button))
+        return;
+
+    for (it = bound_contexts[context]; it; it = g_slist_next(it)) {
+        ObMouseBinding *b = it->data;
+        if (b->state == state && b->button == button) {
+            for (jt = b->actions[mact]; jt; jt = g_slist_next(jt))
+                actions_act_unref(jt->data);
+            g_slist_free(b->actions[mact]);
+            b->actions[mact] = NULL;
+        }
+    }
+    /* re-establish the button grabs for the changed bindings */
+    grab_all_clients(FALSE);
+    grab_all_clients(TRUE);
+}
+
 void mouse_startup(gboolean reconfig)
 {
     grab_all_clients(TRUE);

@@ -89,6 +89,9 @@ gboolean actions_set_can_stop(const gchar *name,
 
 ObActionsAct* actions_parse(xmlNodePtr node);
 ObActionsAct* actions_parse_string(const gchar *name);
+/*! Parse an action from an XML string such as
+  "<action name=\"GoToDesktop\"><to>2</to></action>" */
+ObActionsAct* actions_parse_xml_string(const gchar *xml);
 
 gboolean actions_act_is_interactive(ObActionsAct *act);
 
