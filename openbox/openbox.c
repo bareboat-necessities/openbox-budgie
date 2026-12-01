@@ -80,6 +80,9 @@
 #  include <unistd.h>
 #endif
 #include <errno.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include <X11/cursorfont.h>
 #if USE_XCURSOR
@@ -122,6 +125,15 @@ static void run_startup_cmd(void);
 gint main(gint argc, gchar **argv)
 {
     gchar *program_name;
+
+#ifdef __GLIBC__
+    /* glibc raises its mmap threshold each time a large block is freed, so
+       after the first screenshot or wallpaper the next multi-megabyte
+       buffers come from the heap and are never given back.  A fixed
+       threshold keeps such buffers in mmap()ed memory that is returned
+       to the system when freed. */
+    mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+#endif
 
     obt_signal_listen();
 

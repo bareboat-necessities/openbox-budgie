@@ -61,6 +61,9 @@ static gboolean started = FALSE;
 
 static XIM xim = NULL;
 static XIMStyle xim_style = 0;
+/* the input method is opened when the first input context is created:
+   opening it costs about half a megabyte, and nothing may ever need it */
+static gboolean xim_tried = FALSE;
 static GSList *xic_all = NULL;
 
 void obt_keyboard_reload(void)
@@ -70,7 +73,7 @@ void obt_keyboard_reload(void)
     if (started) obt_keyboard_shutdown(); /* free stuff */
     started = TRUE;
 
-    xim_init();
+    if (xic_all) xim_init();
 
     /* reset the keys to not be bound to any masks */
     for (i = 0; i < OBT_KEYBOARD_NUM_MODKEYS; ++i)
@@ -132,6 +135,7 @@ void obt_keyboard_shutdown(void)
     if (xim) XCloseIM(xim);
     xim = NULL;
     xim_style = 0;
+    xim_tried = FALSE;
     started = FALSE;
 }
 
@@ -140,6 +144,7 @@ void xim_init(void)
     GSList *it;
     gchar *aname, *aclass;
 
+    xim_tried = TRUE;
     aname = g_strdup(g_get_prgname());
     if (!aname) aname = g_strdup("obt");
 
@@ -403,8 +408,11 @@ ObtIC* obt_keyboard_context_new(Window client, Window focus)
     ic->focus = focus;
     ic->xic = NULL;
 
-    obt_keyboard_context_renew(ic);
     xic_all = g_slist_prepend(xic_all, ic);
+    if (!xim_tried)
+        xim_init();             /* also creates this context's XIC */
+    else
+        obt_keyboard_context_renew(ic);
 
     return ic;
 }

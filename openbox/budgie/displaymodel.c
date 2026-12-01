@@ -21,6 +21,10 @@
 #include <string.h>
 #include <math.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 /* mutter refuses UI scales that leave less than this logical size */
 #define MIN_LOGICAL_WIDTH 800
 #define MIN_LOGICAL_HEIGHT 480

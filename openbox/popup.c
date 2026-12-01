@@ -36,11 +36,56 @@ static void setup_visual(GtkWidget *w)
 ObPopup *popup_new(void)
 {
     ObPopup *self = g_slice_new0(ObPopup);
-    GtkWidget *win, *box, *label;
-    GtkStyleContext *ctx;
 
     self->gravity = NorthWestGravity;
     self->maxw = G_MAXINT;
+    self->align = -1;
+    /* the GTK window is created when the popup is first shown: most
+       popups (move/resize, desktop switch, key chains) never are */
+    return self;
+}
+
+static void apply_align(ObPopup *self)
+{
+    gfloat x;
+
+    if (self->align < 0) return;
+    x = self->align == OB_POPUP_ALIGN_LEFT ? 0.0 :
+        (self->align == OB_POPUP_ALIGN_RIGHT ? 1.0 : 0.5);
+    gtk_label_set_xalign(GTK_LABEL(self->label), x);
+    gtk_label_set_justify(GTK_LABEL(self->label),
+                          self->align == OB_POPUP_ALIGN_LEFT ?
+                          GTK_JUSTIFY_LEFT :
+                          (self->align == OB_POPUP_ALIGN_RIGHT ?
+                           GTK_JUSTIFY_RIGHT : GTK_JUSTIFY_CENTER));
+}
+
+static void measure_strings(ObPopup *self)
+{
+    PangoLayout *l;
+    guint i;
+    gint w, maxw = 0;
+
+    if (!self->measure) return;
+    l = gtk_widget_create_pango_layout(GTK_WIDGET(self->label), NULL);
+    for (i = 0; i < self->measure->len; ++i) {
+        pango_layout_set_text(l, g_ptr_array_index(self->measure, i), -1);
+        pango_layout_get_pixel_size(l, &w, NULL);
+        maxw = MAX(maxw, w);
+    }
+    g_object_unref(l);
+    g_ptr_array_unref(self->measure);
+    self->measure = NULL;
+    /* plus the box border on both sides */
+    self->minw = MAX(self->minw, maxw + 24);
+}
+
+static void popup_realize(ObPopup *self)
+{
+    GtkWidget *win, *box, *label;
+    GtkStyleContext *ctx;
+
+    if (self->window) return;
 
     win = gtk_window_new(GTK_WINDOW_POPUP);
     gtk_window_set_type_hint(GTK_WINDOW(win), GDK_WINDOW_TYPE_HINT_NOTIFICATION);
@@ -63,14 +108,18 @@ ObPopup *popup_new(void)
     self->window = win;
     self->box = box;
     self->label = label;
-    return self;
+    apply_align(self);
+    measure_strings(self);
 }
 
 void popup_free(ObPopup *self)
 {
     if (!self) return;
     popup_hide(self);
-    gtk_widget_destroy(GTK_WIDGET(self->window));
+    if (self->window)
+        gtk_widget_destroy(GTK_WIDGET(self->window));
+    if (self->measure)
+        g_ptr_array_unref(self->measure);
     g_slice_free(ObPopup, self);
 }
 
@@ -98,19 +147,21 @@ void popup_max_width(ObPopup *self, gint maxw)
 
 void popup_text_width_to_strings(ObPopup *self, gchar **strings, gint num)
 {
-    PangoLayout *l;
-    gint i, w, maxw = 0;
+    gint i;
 
-    l = gtk_widget_create_pango_layout(GTK_WIDGET(self->label), NULL);
-    for (i = 0; i < num; ++i) {
-        if (!strings[i]) continue;
-        pango_layout_set_text(l, strings[i], -1);
-        pango_layout_get_pixel_size(l, &w, NULL);
-        maxw = MAX(maxw, w);
-    }
-    g_object_unref(l);
-    /* plus the box border on both sides */
-    self->minw = MAX(self->minw, maxw + 24);
+    /* Callers pass the complete set each time (e.g. all desktop names
+       after a rename).  Until the popup exists only the latest set is
+       kept; it is measured when the label is created.  Once it exists,
+       every set is measured right away, as before. */
+    if (self->measure)
+        g_ptr_array_set_size(self->measure, 0);
+    else
+        self->measure = g_ptr_array_new_with_free_func(g_free);
+    for (i = 0; i < num; ++i)
+        if (strings[i])
+            g_ptr_array_add(self->measure, g_strdup(strings[i]));
+    if (self->window)
+        measure_strings(self);
 }
 
 void popup_text_width_to_string(ObPopup *self, gchar *text)
@@ -120,13 +171,9 @@ void popup_text_width_to_string(ObPopup *self, gchar *text)
 
 void popup_set_text_align(ObPopup *self, ObPopupAlign align)
 {
-    gfloat x = align == OB_POPUP_ALIGN_LEFT ? 0.0 :
-        (align == OB_POPUP_ALIGN_RIGHT ? 1.0 : 0.5);
-    gtk_label_set_xalign(GTK_LABEL(self->label), x);
-    gtk_label_set_justify(GTK_LABEL(self->label),
-                          align == OB_POPUP_ALIGN_LEFT ? GTK_JUSTIFY_LEFT :
-                          (align == OB_POPUP_ALIGN_RIGHT ? GTK_JUSTIFY_RIGHT :
-                           GTK_JUSTIFY_CENTER));
+    self->align = align;
+    if (self->label)
+        apply_align(self);
 }
 
 static void place_and_map(ObPopup *self)
@@ -184,6 +231,7 @@ static gboolean popup_show_timeout(gpointer data)
 
 void popup_delay_show(ObPopup *self, gulong msec, gchar *text)
 {
+    popup_realize(self);
     gtk_label_set_text(GTK_LABEL(self->label), text ? text : "");
 
     if (msec && !self->mapped) {
@@ -246,17 +294,24 @@ static gboolean pager_draw(GtkWidget *w, cairo_t *cr, gpointer data)
 ObPagerPopup *pager_popup_new(void)
 {
     ObPagerPopup *self = g_slice_new0(ObPagerPopup);
-    GtkWidget *area;
 
     self->popup = popup_new();
     popup_set_text_align(self->popup, OB_POPUP_ALIGN_CENTER);
+    return self;
+}
+
+static void pager_popup_realize(ObPagerPopup *self)
+{
+    GtkWidget *area;
+
+    if (self->popup->extra) return;
+    popup_realize(self->popup);
     area = gtk_drawing_area_new();
     gtk_widget_set_size_request(area, -1, 16);
     g_signal_connect(area, "draw", G_CALLBACK(pager_draw), self);
     gtk_box_pack_start(GTK_BOX(self->popup->box), area, FALSE, FALSE, 0);
     gtk_widget_show(area);
     self->popup->extra = area;
-    return self;
 }
 
 void pager_popup_free(ObPagerPopup *self)
@@ -269,6 +324,7 @@ void pager_popup_free(ObPagerPopup *self)
 void pager_popup_delay_show(ObPagerPopup *self, gulong msec,
                             gchar *text, guint desk)
 {
+    pager_popup_realize(self);
     self->desks = screen_num_desktops;
     self->curdesk = desk;
     gtk_widget_set_size_request(GTK_WIDGET(self->popup->extra),

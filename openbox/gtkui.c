@@ -50,7 +50,23 @@ gboolean gtkui_init(gint *argc, gchar ***argv)
     gdk_set_allowed_backends("x11");
     g_set_application_name("Openbox Budgie");
 
-    gtk_ok = gtk_init_check(argc, argv);
+    /* The window manager never draws with OpenGL, but GDK initialises GLX
+       while opening the display to choose its visuals, which maps the
+       whole Mesa stack, LLVM included for llvmpipe and radeonsi (about
+       50 MB RSS, 9 MB of it private).  GDK_GL=disable skips that.  GDK
+       reads it only during initialisation; the previous value is restored
+       so that programs the window manager starts keep their GL. */
+    {
+        gchar *old_gl = g_strdup(g_getenv("GDK_GL"));
+
+        g_setenv("GDK_GL", "disable", TRUE);
+        gtk_ok = gtk_init_check(argc, argv);
+        if (old_gl)
+            g_setenv("GDK_GL", old_gl, TRUE);
+        else
+            g_unsetenv("GDK_GL");
+        g_free(old_gl);
+    }
     if (!gtk_ok)
         g_warning("Unable to initialize GTK on the display");
     return gtk_ok;

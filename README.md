@@ -31,7 +31,7 @@ still works with opaque frames.
 
 ## Status
 
-Version 0.1.1.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
+Version 0.1.2.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
 implemented and tested, and the [limitations](#limitations) below.
 
 ## Install
@@ -58,7 +58,7 @@ resolved:
 
 Builds from a pull request or branch are in the workflow run's artifacts
 (`openbox-budgie-<version>-amd64`, `...-arm64`); they are snapshots, versioned
-`0.1.1~git<date>.<commit>-1`.
+`0.1.2~git<date>.<commit>-1`.
 
 The packages install next to Debian's `openbox` and `budgie-desktop`
 without conflicts and do not change the default session or window manager.

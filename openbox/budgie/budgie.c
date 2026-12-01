@@ -37,6 +37,10 @@
 
 #include <string.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 static BudgieModeRequest requested = BUDGIE_MODE_AUTO;
 static gboolean active = FALSE;
 static gboolean decided = FALSE;

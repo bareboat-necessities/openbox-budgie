@@ -1,5 +1,5 @@
 AC_PREREQ([2.54])
-AC_INIT([openbox-budgie], [0.1.1],
+AC_INIT([openbox-budgie], [0.1.2],
         [https://github.com/bareboat-necessities/openbox-budgie/issues],
         [openbox-budgie],
         [https://github.com/bareboat-necessities/openbox-budgie])

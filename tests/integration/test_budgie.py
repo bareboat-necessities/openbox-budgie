@@ -6,6 +6,7 @@ import time
 import unittest
 
 from Xlib import X
+from Xlib.error import BadDrawable, BadPixmap
 
 from obtest import SessionTest, wait_for
 
@@ -201,6 +202,14 @@ class BudgieServices(SessionTest):
         self.assertEqual((pb.get_width(), pb.get_height()),
                          (s.d.screen().width_in_pixels,
                           s.d.screen().height_in_pixels))
+        # the pixels are the screen's
+        px = pb.get_pixels()
+        stride, n = pb.get_rowstride(), pb.get_n_channels()
+        for x, y in ((5, 5), (pb.get_width() // 2, pb.get_height() // 2)):
+            raw = s.root.get_image(x, y, 1, 1, X.ZPixmap, 0xffffffff).data
+            want = (raw[2], raw[1], raw[0])          # BGRX
+            off = y * stride + x * n
+            self.assertEqual(tuple(px[off:off + 3]), want, (x, y))
         os.unlink(used)
         w = s.create_window("shot", 320, 200)
         ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
@@ -305,6 +314,152 @@ class BudgieSettings(SessionTest):
         after = s.screenshot("layout-after")
         r = s.run(["compare", "-metric", "AE", before, after, "null:"])
         self.assertGreater(float((r.stderr or "0").split()[0]), 100)
+
+
+
+def root_pixmap_pixel(s, x, y):
+    """(r, g, b) of the desktop background pixmap at (x, y), or None."""
+    pid = s.root_prop("_XROOTPMAP_ID")
+    if not pid:
+        return None
+    pix = s.d.create_resource_object("pixmap", pid[0])
+    try:
+        raw = pix.get_image(x, y, 1, 1, X.ZPixmap, 0xffffffff).data
+    except (BadDrawable, BadPixmap):
+        return None     # replaced by a newer wallpaper meanwhile; retry
+    return (raw[2], raw[1], raw[0])
+
+
+def mappings(pid):
+    # the pathname is the sixth field and may contain spaces, e.g.
+    # "/SYSV00000000 (deleted)" for a removed shared memory segment
+    with open("/proc/%d/maps" % pid) as f:
+        return [p[5].strip() for p in (l.split(maxsplit=5) for l in f)
+                if len(p) == 6]
+
+
+def shm_mappings(pid):
+    """[(pathname, size in kB)] of System V shared memory mappings."""
+    out = []
+    with open("/proc/%d/maps" % pid) as f:
+        for l in f:
+            p = l.split(maxsplit=5)
+            if len(p) == 6 and p[5].startswith("/SYSV"):
+                a, b = (int(x, 16) for x in p[0].split("-"))
+                out.append((p[5].strip(), (b - a) // 1024))
+    return out
+
+
+class BudgieBackgroundAndMemory(SessionTest):
+    budgie = True
+
+    def test_background_color_and_picture(self):
+        s = self.s
+        bg = "org.gnome.desktop.background"
+        s.gsettings_set(bg, "picture-options", "'none'")
+        s.gsettings_set(bg, "color-shading-type", "'solid'")
+        s.gsettings_set(bg, "primary-color", "'#123456'")
+        wait_for(lambda: root_pixmap_pixel(s, 100, 100) == (0x12, 0x34, 0x56),
+                 what="the solid background colour")
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        path = os.path.join(s.tmp, "wallpaper.png")
+        pb = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 32, 32)
+        pb.fill(0xc81e32ff)
+        pb.savev(path, "png", [], [])
+        s.gsettings_set(bg, "picture-uri", "'file://%s'" % path)
+        s.gsettings_set(bg, "picture-options", "'stretched'")
+        wait_for(lambda: root_pixmap_pixel(s, 300, 200) == (0xc8, 0x1e, 0x32),
+                 what="the background picture")
+
+    def test_no_gl_stack_or_lingering_shared_memory(self):
+        # The window manager draws nothing with OpenGL: GDK's GLX setup
+        # mapped Mesa and LLVM (~50 MB).  Wallpaper and screenshots went
+        # through cairo-xlib, which kept MIT-SHM segments of screen size.
+        s = self.s
+        bg = "org.gnome.desktop.background"
+        # a missing picture used to pop up an error dialog on every
+        # background change (and that dialog's drawing a shared memory pool)
+        s.gsettings_set(bg, "picture-uri",
+                        "'file:///nonexistent/obtest-wallpaper.png'")
+        s.gsettings_set(bg, "picture-options", "'zoom'")
+        s.settle(0.5)
+        s.gsettings_set(bg, "primary-color", "'#203040'")
+        s.settle(0.5)
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "Screenshot", V("(bbs)", False, False, "obtest-mem"),
+                          "(bs)").unpack()
+        self.assertTrue(ok)
+        os.unlink(used)
+        s.settle(0.5)
+        maps = mappings(s.wm.pid)
+        # (libepoxy itself is linked by GTK and loads GL only on demand)
+        for lib in ("libGL.so", "libGLX", "libEGL", "libLLVM", "libgallium"):
+            self.assertFalse([m for m in maps if lib in m],
+                             "%s is mapped into the window manager" % lib)
+        shm = shm_mappings(s.wm.pid)
+        if shm:
+            log = os.path.join(s.logdir, "wm.log")
+            tail = open(log).read()[-3000:] if os.path.exists(log) else ""
+            self.fail("shared memory left mapped: %s\nwindow manager log:\n%s"
+                      % (shm, tail))
+
+
+
+class BudgieScreenshotScaled(SessionTest):
+    budgie = True
+
+    def test_screenshots_at_scale_2(self):
+        # GDK works in logical pixels at scale 2, X in physical ones: a
+        # full screenshot is the whole screen and a window screenshot the
+        # window's physical size
+        from test_decor import XSettings
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        s = self.s
+        w = s.create_window("scaled shot", 320, 200)
+        top = s.extents(w)[2]
+        xs = XSettings(s)
+        xs.set("Gdk/WindowScalingFactor", "2")
+        wait_for(lambda: s.extents(w)[2] >= 2 * top - 4,
+                 what="the window manager at scale 2")
+        sw = s.d.screen().width_in_pixels
+        sh = s.d.screen().height_in_pixels
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "Screenshot", V("(bbs)", False, False, "obtest-s2"),
+                          "(bs)").unpack()
+        self.assertTrue(ok)
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()), (sw, sh))
+        os.unlink(used)
+        s.activate(w)
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "ScreenshotWindow",
+                          V("(bbbs)", False, False, False, "obtest-w2"),
+                          "(bs)").unpack()
+        self.assertTrue(ok)
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()), (320, 200))
+        os.unlink(used)
+        # an area in logical pixels covers twice as many physical ones
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "ScreenshotArea",
+                          V("(iiiibbs)", 10, 10, 100, 50, False, False,
+                            "obtest-a2"), "(bs)").unpack()
+        self.assertTrue(ok)
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()), (200, 100))
+        os.unlink(used)
 
 
 if __name__ == "__main__":

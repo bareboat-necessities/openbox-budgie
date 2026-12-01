@@ -1,6 +1,7 @@
 """Window management: manage/unmanage, focus, stacking, workspaces,
 minimize/maximize/fullscreen, transients and modal dialogs, struts."""
 
+import os
 import time
 import unittest
 
@@ -164,6 +165,21 @@ class WindowManagement(SessionTest):
                     got = e
             time.sleep(0.05)
         self.assertIsNotNone(got, "WM_DELETE_WINDOW not delivered")
+
+    def test_started_programs_get_the_users_environment(self):
+        # GDK_GL=disable is set only while GTK initialises in the window
+        # manager; programs it starts must not inherit it
+        s = self.s
+        s.settle(0.3)
+        s.xdotool("key", "super+F12")
+        path = os.path.join(s.tmp, "home", "child-env")
+        wait_for(lambda: os.path.exists(path) and os.path.getsize(path) > 0,
+                 what="the started program's environment")
+        time.sleep(0.2)
+        with open(path) as f:
+            env = dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l)
+        self.assertNotIn("GDK_GL", env)
+        self.assertIn("DISPLAY", env)
 
     def test_request_frame_extents(self):
         s = self.s

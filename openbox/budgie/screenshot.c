@@ -27,7 +27,12 @@
 
 #include <gtk/gtk.h>
 #include <X11/extensions/Xfixes.h>
+#include <X11/Xutil.h>
 #include <string.h>
+
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
 
 #define NAME "org.buddiesofbudgie.BudgieScreenshot"
 #define PATH "/org/buddiesofbudgie/Screenshot"
@@ -150,13 +155,76 @@ static gboolean save(GdkPixbuf *pb, const gchar *filename, gchar **used)
     return TRUE;
 }
 
+static guint mask_shift(gulong mask)
+{
+    guint s = 0;
+    if (!mask) return 0;
+    while (!(mask & 1)) { mask >>= 1; ++s; }
+    return s;
+}
+
+/* The root window's pixels through the window manager's own connection.
+   gdk_pixbuf_get_from_window() reads them through cairo-xlib, which keeps
+   an MIT-SHM segment of the screen's size allocated after the first
+   screenshot. */
+static GdkPixbuf *grab_root(gint x, gint y, gint w, gint h)
+{
+    XImage *img;
+    GdkPixbuf *pb;
+    guchar *dst;
+    gint row, col, stride;
+    guint rs, gs, bs;
+    gulong rm, gm, bm;
+
+    obt_display_ignore_errors(TRUE);
+    img = XGetImage(obt_display, obt_root(ob_screen), x, y, w, h, AllPlanes,
+                    ZPixmap);
+    obt_display_ignore_errors(FALSE);
+    if (!img) return NULL;
+    if (img->depth < 15 || !img->red_mask) {     /* not TrueColor */
+        XDestroyImage(img);
+        return NULL;
+    }
+    pb = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, w, h);
+    if (!pb) {
+        XDestroyImage(img);
+        return NULL;
+    }
+    rm = img->red_mask; gm = img->green_mask; bm = img->blue_mask;
+    rs = mask_shift(rm); gs = mask_shift(gm); bs = mask_shift(bm);
+    dst = gdk_pixbuf_get_pixels(pb);
+    stride = gdk_pixbuf_get_rowstride(pb);
+    for (row = 0; row < h; ++row) {
+        guchar *p = dst + row * stride;
+        for (col = 0; col < w; ++col) {
+            gulong px = XGetPixel(img, col, row);
+            /* scale each channel to 8 bits (handles 16-bit visuals) */
+            p[0] = (guchar)(((px & rm) >> rs) * 255 / (rm >> rs));
+            p[1] = (guchar)(((px & gm) >> gs) * 255 / (gm >> gs));
+            p[2] = (guchar)(((px & bm) >> bs) * 255 / (bm >> bs));
+            p += 3;
+        }
+    }
+    XDestroyImage(img);
+    return pb;
+}
+
+/* GDK's scale factor: GTK windows (the flash) and the screenshot
+   application work in logical pixels, X in physical ones */
+static gint gdk_scale(void)
+{
+    return MAX(1, gdk_window_get_scale_factor(gdk_get_default_root_window()));
+}
+
+/* x, y, w, h in physical (X) pixels */
 static gboolean capture(gint x, gint y, gint w, gint h, gboolean cursor,
                         gboolean flash, const gchar *filename, gchar **used)
 {
-    GdkWindow *root = gdk_get_default_root_window();
     GdkPixbuf *pb;
     gboolean ok;
-    gint sw = gdk_window_get_width(root), sh = gdk_window_get_height(root);
+    gint sw = DisplayWidth(obt_display, ob_screen);
+    gint sh = DisplayHeight(obt_display, ob_screen);
+    gint scale = gdk_scale();
 
     *used = g_strdup(filename ? filename : "");
     /* clip to the screen */
@@ -166,13 +234,14 @@ static gboolean capture(gint x, gint y, gint w, gint h, gboolean cursor,
     h = MIN(h, sh - y);
     if (w <= 0 || h <= 0) return FALSE;
 
-    pb = gdk_pixbuf_get_from_window(root, x, y, w, h);
+    pb = grab_root(x, y, w, h);
     if (!pb) return FALSE;
     if (cursor) add_cursor(pb, x, y);
     g_free(*used);
     ok = save(pb, filename, used);
     g_object_unref(pb);
-    if (ok && flash) flash_area(x, y, w, h);
+    if (ok && flash)
+        flash_area(x / scale, y / scale, w / scale, h / scale);
     return ok;
 }
 
@@ -189,11 +258,10 @@ static void method_call(GDBusConnection *c, const gchar *sender,
     (void)c; (void)sender; (void)path; (void)iface; (void)data;
 
     if (!g_strcmp0(method, "Screenshot")) {
-        GdkWindow *root = gdk_get_default_root_window();
         g_variant_get(params, "(bb&s)", &cursor, &flash, &filename);
-        ok = capture(0, 0, gdk_window_get_width(root),
-                     gdk_window_get_height(root), cursor, flash, filename,
-                     &used);
+        ok = capture(0, 0, DisplayWidth(obt_display, ob_screen),
+                     DisplayHeight(obt_display, ob_screen), cursor, flash,
+                     filename, &used);
     } else if (!g_strcmp0(method, "ScreenshotArea")) {
         g_variant_get(params, "(iiiibb&s)", &x, &y, &w, &h, &cursor, &flash,
                       &filename);
@@ -203,7 +271,13 @@ static void method_call(GDBusConnection *c, const gchar *sender,
                 "screenshot_area Invalid sizing parameters");
             return;
         }
-        ok = capture(x, y, w, h, cursor, flash, filename, &used);
+        /* the area comes from the screenshot application, in GDK's
+           logical pixels (as gdk_pixbuf_get_from_window() took them) */
+        {
+            gint sc = gdk_scale();
+            ok = capture(x * sc, y * sc, w * sc, h * sc, cursor, flash,
+                         filename, &used);
+        }
     } else if (!g_strcmp0(method, "ScreenshotWindow")) {
         ObClient *cl = focus_client;
         g_variant_get(params, "(bbb&s)", &frame, &cursor, &flash, &filename);
@@ -226,6 +300,7 @@ static void method_call(GDBusConnection *c, const gchar *sender,
             h = cl->frame->area.height - MAX(0, cl->frame->size.top) -
                 MAX(0, cl->frame->size.bottom);
         }
+        /* frame geometry is in physical pixels already */
         ok = capture(x, y, w, h, cursor, flash, filename, &used);
     } else if (!g_strcmp0(method, "FlashArea")) {
         g_variant_get(params, "(iiii)", &x, &y, &w, &h);

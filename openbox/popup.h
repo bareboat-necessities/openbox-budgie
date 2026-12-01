@@ -50,6 +50,8 @@ struct _ObPopup
     gboolean mapped;
     guint delay_timer;
     ObClient *client;    /*!< the client the popup is about, if any */
+    gint align;          /*!< ObPopupAlign, or -1 for GTK's default */
+    GPtrArray *measure;  /*!< strings to size for once the label exists */
 };
 
 struct _ObPagerPopup

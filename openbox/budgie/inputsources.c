@@ -25,6 +25,10 @@
 #include <X11/XKBlib.h>
 #include <string.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define SCHEMA "org.gnome.desktop.input-sources"
 
 typedef struct {

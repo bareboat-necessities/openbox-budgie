@@ -46,6 +46,10 @@
 #include <gtk/gtk.h>
 #include <string.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define NAME  "org.gnome.Mutter.DisplayConfig"
 #define PATH  "/org/gnome/Mutter/DisplayConfig"
 #define IFACE "org.gnome.Mutter.DisplayConfig"

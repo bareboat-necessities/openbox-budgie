@@ -18,6 +18,10 @@
 
 #include "keymerge.h"
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 typedef struct {
     KeyOwner owner;
     gchar *source;

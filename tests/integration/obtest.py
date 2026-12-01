@@ -95,7 +95,7 @@ TEST_RC = """<?xml version="1.0" encoding="UTF-8"?>
   <keyboard>
     <keybind key="A-F4"><action name="Close"/></keybind>
     <keybind key="W-d"><action name="ToggleShowDesktop"/></keybind>
-    <keybind key="W-F12"><action name="Execute"><command>true</command></action></keybind>
+    <keybind key="W-F12"><action name="Execute"><command>sh -c 'env &gt; "$HOME/child-env"'</command></action></keybind>
   </keyboard>
   <mouse>
     <dragThreshold>1</dragThreshold>

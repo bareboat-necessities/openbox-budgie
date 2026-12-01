@@ -27,7 +27,12 @@
 #include <gdk/gdk.h>
 #include <cairo.h>
 #include <cairo-xlib.h>
+#include <X11/Xutil.h>
 #include <string.h>
+
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
 
 #define SCHEMA "org.gnome.desktop.background"
 
@@ -143,12 +148,65 @@ static GdkPixbuf *load_picture(void)
     path = g_str_has_prefix(uri, "file://") ?
         g_filename_from_uri(uri, NULL, NULL) : g_strdup(uri);
     if (path && (pb = gdk_pixbuf_new_from_file(path, &e)) == NULL) {
-        g_message("Unable to load the background %s: %s", path, e->message);
+        static gchar *reported = NULL;
+        /* every background setting change redraws; say it once */
+        if (g_strcmp0(reported, path)) {
+            g_message("Unable to load the background %s: %s", path,
+                      e->message);
+            g_free(reported);
+            reported = g_strdup(path);
+        }
         g_clear_error(&e);
     }
     g_free(path);
     g_free(uri);
     return pb;
+}
+
+/* CAIRO_FORMAT_RGB24 is the pixel layout of the usual 24/32-bit TrueColor
+   visual; other visuals are drawn through cairo-xlib */
+static gboolean image_matches_visual(Display *d)
+{
+    Visual *v = DefaultVisual(d, ob_screen);
+    gint depth = DefaultDepth(d, ob_screen);
+
+    XPixmapFormatValues *f;
+    gint i, n = 0;
+    gboolean bpp32 = FALSE;
+
+    if (!((depth == 24 || depth == 32) && v->class == TrueColor &&
+          v->red_mask == 0xff0000 && v->green_mask == 0x00ff00 &&
+          v->blue_mask == 0x0000ff))
+        return FALSE;
+    /* the image's pixels must be 32 bits wide, as cairo's are (a depth 24
+       format can store 24-bit packed pixels) */
+    if ((f = XListPixmapFormats(d, &n))) {
+        for (i = 0; i < n; ++i)
+            if (f[i].depth == depth)
+                bpp32 = f[i].bits_per_pixel == 32;
+        XFree(f);
+    }
+    return bpp32;
+}
+
+static void upload(Display *d, Pixmap pix, cairo_surface_t *surf,
+                   gint w, gint h)
+{
+    XImage *img;
+    GC gc;
+
+    img = XCreateImage(d, DefaultVisual(d, ob_screen),
+                       DefaultDepth(d, ob_screen), ZPixmap, 0,
+                       (char*)cairo_image_surface_get_data(surf), w, h, 32,
+                       cairo_image_surface_get_stride(surf));
+    if (!img) return;
+    img->byte_order = (G_BYTE_ORDER == G_LITTLE_ENDIAN) ? LSBFirst : MSBFirst;
+    gc = XCreateGC(d, pix, 0, NULL);
+    /* Xlib splits large images into several requests */
+    XPutImage(d, pix, gc, img, 0, 0, 0, 0, w, h);
+    XFreeGC(d, gc);
+    img->data = NULL; /* owned by cairo */
+    XDestroyImage(img);
 }
 
 static gboolean do_update(gpointer data)
@@ -162,14 +220,23 @@ static gboolean do_update(gpointer data)
     GdkPixbuf *pb;
     gchar *opt;
     guint i;
+    gboolean image;
 
     (void)data;
     update_id = 0;
     if (!gs) return FALSE;
 
     pix = XCreatePixmap(d, root, w, h, DefaultDepth(d, ob_screen));
-    surf = cairo_xlib_surface_create(d, pix, DefaultVisual(d, ob_screen),
-                                     w, h);
+    /* Draw into client memory and upload it once.  Drawing on the pixmap
+       through cairo-xlib made cairo upload through MIT-SHM and keep its
+       shared memory pool (tens of megabytes at 1080p) for as long as the
+       connection lives, for a picture drawn once. */
+    image = image_matches_visual(d);
+    if (image)
+        surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+    else
+        surf = cairo_xlib_surface_create(d, pix, DefaultVisual(d, ob_screen),
+                                         w, h);
     cr = cairo_create(surf);
 
     opt = g_settings_get_string(gs, "picture-options");
@@ -191,6 +258,8 @@ static gboolean do_update(gpointer data)
 
     cairo_destroy(cr);
     cairo_surface_flush(surf);
+    if (image && cairo_surface_status(surf) == CAIRO_STATUS_SUCCESS)
+        upload(d, pix, surf, w, h);
     cairo_surface_destroy(surf);
 
     XSetWindowBackgroundPixmap(d, root, pix);
