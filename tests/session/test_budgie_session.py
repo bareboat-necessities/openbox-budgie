@@ -37,6 +37,25 @@ def wait_for(pred, timeout=30.0, what="condition"):
     raise AssertionError("timed out waiting for %s" % what)
 
 
+def live_processes(name):
+    """PIDs of running (not zombie) processes called name; in containers
+    exited orphans may stay unreaped zombies."""
+    pids = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % pid) as f:
+                stat = f.read()
+        except OSError:
+            continue
+        comm = stat[stat.index("(") + 1:stat.rindex(")")]
+        state = stat[stat.rindex(")") + 2]
+        if comm == name and state != "Z":
+            pids.append(int(pid))
+    return pids
+
+
 class BudgieSession(unittest.TestCase):
 
     @classmethod
@@ -59,6 +78,16 @@ class BudgieSession(unittest.TestCase):
             "NO_AT_BRIDGE": "1",
         }
         cls.logs = []
+        # budgie-session needs a system bus (it aborts without one).  Test
+        # systems such as containers may not run one; start it (the test
+        # runs as root, see debian/tests/control) and stop it afterwards.
+        cls.system_bus = None
+        if not os.path.exists("/run/dbus/system_bus_socket"):
+            os.makedirs("/run/dbus", exist_ok=True)
+            cls.system_bus = subprocess.Popen(
+                ["dbus-daemon", "--system", "--nofork", "--nopidfile"])
+            wait_for(lambda: os.path.exists("/run/dbus/system_bus_socket"),
+                     10, "the system bus")
         r, w = os.pipe()
         xlog = open(os.path.join(ARTIFACTS, "xvfb.log"), "ab")
         cls.logs.append(xlog)
@@ -107,6 +136,13 @@ class BudgieSession(unittest.TestCase):
             pass
         cls.xvfb.terminate()
         cls.xvfb.wait(10)
+        if cls.system_bus is not None:
+            cls.system_bus.terminate()
+            cls.system_bus.wait(10)
+            try:
+                os.unlink("/run/dbus/system_bus_socket")
+            except FileNotFoundError:
+                pass
         for f in cls.logs:
             f.close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
@@ -212,8 +248,8 @@ class BudgieSession(unittest.TestCase):
                    "/org/gnome/SessionManager", "--method",
                    "org.gnome.SessionManager.Logout", "1"])
         self.session.wait(60)
-        wait_for(lambda: self.run_(["pgrep", "-x", "openbox-budgie"])
-                 .returncode != 0, 30, "the window manager to exit")
+        wait_for(lambda: not live_processes("openbox-budgie"), 30,
+                 "the window manager to exit")
 
 
 if __name__ == "__main__":

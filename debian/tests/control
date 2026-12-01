@@ -47,7 +47,10 @@ Restrictions: allow-stderr, needs-root
 Tests: budgie-session
 Depends: openbox-budgie-session,
          budgie-desktop,
+         dbus-daemon,
+         dbus-system-bus-common,
          dbus-x11,
+         imagemagick,
          libglib2.0-bin,
          python3,
          python3-xlib,

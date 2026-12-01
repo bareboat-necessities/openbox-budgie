@@ -108,6 +108,18 @@ class ToolkitClients(SessionTest):
                     return c
             return None
         menu = wait_for(menu_window, what="window menu")
+
+        def menu_has_keyboard_grab():
+            # the menu takes its grab after mapping; Escape typed before
+            # that would go to the client instead of the menu
+            r = s.root.grab_keyboard(False, X.GrabModeAsync, X.GrabModeAsync,
+                                     X.CurrentTime)
+            if r == X.GrabSuccess:
+                s.d.ungrab_keyboard(X.CurrentTime)
+                s.d.flush()
+                return False
+            return r == X.AlreadyGrabbed
+        wait_for(menu_has_keyboard_grab, what="the menu's keyboard grab")
         s.screenshot("window-menu")
         s.xdotool("key", "Escape")
         wait_for(lambda: menu.get_attributes().map_state != X.IsViewable,
