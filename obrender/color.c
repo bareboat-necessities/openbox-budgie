@@ -290,7 +290,7 @@ void RrIncreaseDepth(const RrInstance *inst, RrPixel32 *data, XImage *im)
                 data[x] = (r << RrDefaultRedOffset)
                     + (g << RrDefaultGreenOffset)
                     + (b << RrDefaultBlueOffset)
-                    + (0xff << RrDefaultAlphaOffset);
+                    + ((RrPixel32)0xff << RrDefaultAlphaOffset);
             }
             data += im->width;
             p32 += im->bytes_per_line/4;
@@ -311,7 +311,7 @@ void RrIncreaseDepth(const RrInstance *inst, RrPixel32 *data, XImage *im)
                 data[x] = (r << RrDefaultRedOffset)
                     + (g << RrDefaultGreenOffset)
                     + (b << RrDefaultBlueOffset)
-                    + (0xff << RrDefaultAlphaOffset);
+                    + ((RrPixel32)0xff << RrDefaultAlphaOffset);
             }
             data += im->width;
             p16 += im->bytes_per_line/2;
@@ -324,7 +324,7 @@ void RrIncreaseDepth(const RrInstance *inst, RrPixel32 *data, XImage *im)
         for (y = 0; y < im->height; y++) {
             for (x = 0; x < im->width; x++) {
                 if (!(((p8[x / 8]) >> (x % 8)) & 0x1))
-                    data[x] = 0xff << RrDefaultAlphaOffset; /* black */
+                    data[x] = (RrPixel32)0xff << RrDefaultAlphaOffset; /* black */
                 else
                     data[x] = 0xffffffff; /* white */
             }
