@@ -192,7 +192,7 @@ void ob_debug_show_prompts(void)
     if (prompt_queue) {
         allow_prompts = FALSE; /* avoid recursive prompts */
         while (prompt_queue) {
-            prompt_show_message(prompt_queue->data, "Openbox", _("Close"));
+            prompt_show_message(prompt_queue->data, "Openbox Budgie", _("Close"));
             g_free(prompt_queue->data);
             prompt_queue = g_list_delete_link(prompt_queue, prompt_queue);
         }

@@ -89,6 +89,8 @@ static void free_settings(ObDecorSettings *s)
     g_free((gchar*)s->gtk_theme);
     g_free((gchar*)s->button_layout);
     g_free((gchar*)s->titlebar_font);
+    g_free((gchar*)s->gtk_font);
+    g_free((gchar*)s->icon_theme);
     memset(s, 0, sizeof(*s));
 }
 
@@ -103,6 +105,8 @@ static void copy_settings(ObDecorSettings *dst, const ObDecorSettings *src)
     dst->scale = MAX(1, src->scale);
     dst->dpi = src->dpi > 0 ? src->dpi : 96.0;
     dst->prefer_dark = src->prefer_dark;
+    dst->gtk_font = g_strdup(src->gtk_font);
+    dst->icon_theme = g_strdup(src->icon_theme);
 }
 
 static gchar *default_gtk_theme(void)
@@ -233,7 +237,9 @@ gboolean decor_configure(const ObDecorSettings *s)
         g_strcmp0(n.titlebar_font, current.titlebar_font) != 0 ||
         n.rtl != current.rtl || n.composited != current.composited ||
         n.scale != current.scale || n.dpi != current.dpi ||
-        n.prefer_dark != current.prefer_dark;
+        n.prefer_dark != current.prefer_dark ||
+        g_strcmp0(n.gtk_font, current.gtk_font) != 0 ||
+        g_strcmp0(n.icon_theme, current.icon_theme) != 0;
 
     if (!changed) {
         free_settings(&n);

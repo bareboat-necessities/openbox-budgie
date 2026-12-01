@@ -74,6 +74,8 @@ gint gtkui_scale(void)
     return MAX(1, s);
 }
 
+static gchar *last_font = NULL, *last_icons = NULL;
+
 static void collect_settings(ObDecorSettings *s, gchar **free1,
                              gchar **free2, gchar **free3)
 {
@@ -83,11 +85,17 @@ static void collect_settings(ObDecorSettings *s, gchar **free1,
     gboolean dark = FALSE;
 
     memset(s, 0, sizeof(*s));
+    g_free(last_font);
+    g_free(last_icons);
     g_object_get(gs, "gtk-theme-name", &theme,
                  "gtk-decoration-layout", &layout,
                  "gtk-xft-dpi", &xft_dpi,
                  "gtk-application-prefer-dark-theme", &dark,
+                 "gtk-font-name", &last_font,
+                 "gtk-icon-theme-name", &last_icons,
                  NULL);
+    s->gtk_font = last_font;
+    s->icon_theme = last_icons;
 
     s->gtk_theme = theme;
     *free1 = theme;

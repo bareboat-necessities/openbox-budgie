@@ -34,8 +34,11 @@ bin_PROGRAMS = \
 	openbox/openbox-budgie
 
 noinst_PROGRAMS = \
-	obt/obt_unittests \
-	tools/decor-probe/decor-probe
+	obt/obt_unittests
+
+# a diagnostic helper: prints the GTK decoration geometry for a theme
+helper_PROGRAMS = \
+	tools/decor-probe/openbox-budgie-decor-probe
 
 check_PROGRAMS = \
 	tests/unit/test-decor \
@@ -356,15 +359,15 @@ openbox_openbox_budgie_SOURCES = \
 ## decor-probe: prints GTK/libmetacity decoration measurements and renders
 ## sample frames.  Used for the renderer evaluation and by the test-suite.
 
-tools_decor_probe_decor_probe_CPPFLAGS = \
+tools_decor_probe_openbox_budgie_decor_probe_CPPFLAGS = \
 	$(AM_CPPFLAGS) \
 	$(GTK_CFLAGS) \
 	$(METACITY_CFLAGS)
-tools_decor_probe_decor_probe_LDADD = \
+tools_decor_probe_openbox_budgie_decor_probe_LDADD = \
 	$(GTK_LIBS) \
 	$(METACITY_LIBS) \
 	$(GLIB_LIBS)
-tools_decor_probe_decor_probe_SOURCES = \
+tools_decor_probe_openbox_budgie_decor_probe_SOURCES = \
 	tools/decor-probe/decor-probe.c \
 	openbox/decor.c \
 	openbox/decor_metacity.c \
