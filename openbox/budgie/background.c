@@ -159,9 +159,23 @@ static gboolean image_matches_visual(Display *d)
     Visual *v = DefaultVisual(d, ob_screen);
     gint depth = DefaultDepth(d, ob_screen);
 
-    return (depth == 24 || depth == 32) && v->class == TrueColor &&
-        v->red_mask == 0xff0000 && v->green_mask == 0x00ff00 &&
-        v->blue_mask == 0x0000ff;
+    XPixmapFormatValues *f;
+    gint i, n = 0;
+    gboolean bpp32 = FALSE;
+
+    if (!((depth == 24 || depth == 32) && v->class == TrueColor &&
+          v->red_mask == 0xff0000 && v->green_mask == 0x00ff00 &&
+          v->blue_mask == 0x0000ff))
+        return FALSE;
+    /* the image's pixels must be 32 bits wide, as cairo's are (a depth 24
+       format can store 24-bit packed pixels) */
+    if ((f = XListPixmapFormats(d, &n))) {
+        for (i = 0; i < n; ++i)
+            if (f[i].depth == depth)
+                bpp32 = f[i].bits_per_pixel == 32;
+        XFree(f);
+    }
+    return bpp32;
 }
 
 static void upload(Display *d, Pixmap pix, cairo_surface_t *surf,
