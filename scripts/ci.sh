@@ -66,7 +66,7 @@ cmd_deps() {
 }
 
 cmd_check() {
-    local f rc=0
+    local f out rc=0
     apt-get update >/dev/null
     apt-get install -y --no-install-recommends shellcheck libxml2-utils \
         desktop-file-utils python3-yaml >/dev/null
@@ -77,9 +77,13 @@ cmd_check() {
     for f in data/session/*.desktop.in; do
         sed 's/@[a-z]*@/\/usr\/bin/g' "$f" > "/tmp/$(basename "${f%.in}")"
         # DesktopNames is standard for xsessions entries (read by display
-        # managers) but unknown to desktop-file-validate
-        if desktop-file-validate "/tmp/$(basename "${f%.in}")" 2>&1 \
-            | grep -v 'key "DesktopNames" in group "Desktop Entry"' | grep .; then
+        # managers) but unknown to desktop-file-validate; any other
+        # diagnostic fails (decided from the output: the validator's own
+        # status also counts the DesktopNames complaint)
+        out="$(desktop-file-validate "/tmp/$(basename "${f%.in}")" 2>&1 \
+            | grep -v 'key "DesktopNames" in group "Desktop Entry"' || true)"
+        if [ -n "$out" ]; then
+            echo "$out"
             rc=1
         fi
     done

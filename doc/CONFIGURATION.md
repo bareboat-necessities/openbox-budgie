@@ -83,7 +83,7 @@ not running:
 | `BudgieRunDialog` | `budgie-run-dialog` | message |
 | `BudgieToggleRaven`, `BudgieToggleNotifications`, `BudgieClearNotifications` | Raven | message |
 | `BudgiePowerDialog` | power dialog | message |
-| `BudgieScreenshot` `<mode>full|region|window</mode>` | screenshot settings command, screenshot control | screenshot application |
+| `BudgieScreenshot` `<mode>full\|region\|window</mode>` | screenshot settings command, screenshot control | screenshot application |
 | `BudgieSwitcher` `<backward>yes</backward>` | budgie-daemon switcher | message |
 | `BudgieWindowMenu` | MenuManager window menu | `client-menu` |
 | `BudgieDesktopMenu` | MenuManager desktop menu | `root-menu` |

@@ -51,7 +51,10 @@ check them against `SHA256SUMS`, and install with apt so dependencies are
 resolved:
 
     sha256sum -c --ignore-missing SHA256SUMS
+    # 64-bit PC (amd64)
     sudo apt install ./openbox-budgie_*_amd64.deb ./openbox-budgie-session_*_all.deb
+    # 64-bit ARM (arm64)
+    sudo apt install ./openbox-budgie_*_arm64.deb ./openbox-budgie-session_*_all.deb
 
 Builds from a pull request or branch are in the workflow run's artifacts
 (`openbox-budgie-<version>-amd64`, `...-arm64`); they are snapshots, versioned
