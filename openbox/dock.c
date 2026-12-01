@@ -19,6 +19,9 @@
 
 #include "debug.h"
 #include "dock.h"
+#include "gtkui.h"
+
+#define DOCK_BORDER_WIDTH 1
 #include "screen.h"
 #include "config.h"
 #include "grab.h"
@@ -63,11 +66,10 @@ void dock_startup(gboolean reconfig)
         GList *it;
 
         XSetWindowBorder(obt_display, dock->frame,
-                         RrColorPixel(ob_rr_theme->osd_border_color));
-        XSetWindowBorderWidth(obt_display, dock->frame, ob_rr_theme->obwidth);
-
-        RrAppearanceFree(dock->a_frame);
-        dock->a_frame = RrAppearanceCopy(ob_rr_theme->osd_bg);
+                         gtkui_theme_pixel("theme_unfocused_fg_color"));
+        XSetWindowBackground(obt_display, dock->frame,
+                             gtkui_theme_pixel("theme_bg_color"));
+        XSetWindowBorderWidth(obt_display, dock->frame, DOCK_BORDER_WIDTH);
 
         stacking_add(DOCK_AS_WINDOW(dock));
 
@@ -95,15 +97,16 @@ void dock_startup(gboolean reconfig)
     attrib.do_not_propagate_mask = DOCK_NOPROPAGATEMASK;
     dock->frame = XCreateWindow(obt_display, obt_root(ob_screen),
                                 0, 0, 1, 1, 0,
-                                RrDepth(ob_rr_inst), InputOutput,
-                                RrVisual(ob_rr_inst),
+                                CopyFromParent, InputOutput,
+                                CopyFromParent,
                                 CWOverrideRedirect | CWEventMask |
                                 CWDontPropagate,
                                 &attrib);
-    dock->a_frame = RrAppearanceCopy(ob_rr_theme->osd_bg);
     XSetWindowBorder(obt_display, dock->frame,
-                     RrColorPixel(ob_rr_theme->osd_border_color));
-    XSetWindowBorderWidth(obt_display, dock->frame, ob_rr_theme->obwidth);
+                     gtkui_theme_pixel("theme_unfocused_fg_color"));
+    XSetWindowBackground(obt_display, dock->frame,
+                         gtkui_theme_pixel("theme_bg_color"));
+    XSetWindowBorderWidth(obt_display, dock->frame, DOCK_BORDER_WIDTH);
 
     /* Setting the window type so xcompmgr can tell what it is */
     OBT_PROP_SET32(dock->frame, NET_WM_WINDOW_TYPE, ATOM,
@@ -128,7 +131,6 @@ void dock_shutdown(gboolean reconfig)
     g_hash_table_destroy(dock->dock_map);
 
     XDestroyWindow(obt_display, dock->frame);
-    RrAppearanceFree(dock->a_frame);
     window_remove(dock->frame);
     stacking_remove(dock);
     g_slice_free(ObDock, dock);
@@ -241,8 +243,8 @@ void dock_configure(void)
     const Rect *a;
     gint hidesize;
 
-    RrMargins(dock->a_frame, &l, &t, &r, &b);
-    hidesize = MAX(1, ob_rr_theme->obwidth);
+    l = t = r = b = 0;
+    hidesize = MAX(1, DOCK_BORDER_WIDTH);
 
     dock->area.width = dock->area.height = 0;
 
@@ -289,8 +291,8 @@ void dock_configure(void)
     }
 
     /* used for calculating offsets */
-    dock->area.width += ob_rr_theme->obwidth * 2;
-    dock->area.height += ob_rr_theme->obwidth * 2;
+    dock->area.width += DOCK_BORDER_WIDTH * 2;
+    dock->area.height += DOCK_BORDER_WIDTH * 2;
 
     a = screen_physical_area_all_monitors();
 
@@ -528,8 +530,8 @@ void dock_configure(void)
     }
 
     /* not used for actually sizing shit */
-    dock->area.width -= ob_rr_theme->obwidth * 2;
-    dock->area.height -= ob_rr_theme->obwidth * 2;
+    dock->area.width -= DOCK_BORDER_WIDTH * 2;
+    dock->area.height -= DOCK_BORDER_WIDTH * 2;
 
     if (dock->dock_apps) {
         g_assert(dock->area.width > 0);
@@ -538,8 +540,7 @@ void dock_configure(void)
         XMoveResizeWindow(obt_display, dock->frame, dock->area.x, dock->area.y,
                           dock->area.width, dock->area.height);
 
-        RrPaint(dock->a_frame, dock->frame, dock->area.width,
-                dock->area.height);
+        XClearWindow(obt_display, dock->frame);
         XMapWindow(obt_display, dock->frame);
     } else
         XUnmapWindow(obt_display, dock->frame);
@@ -547,8 +548,8 @@ void dock_configure(void)
     /* but they are useful outside of this function! but don't add it if the
        dock is actually not visible */
     if (dock->dock_apps) {
-        dock->area.width += ob_rr_theme->obwidth * 2;
-        dock->area.height += ob_rr_theme->obwidth * 2;
+        dock->area.width += DOCK_BORDER_WIDTH * 2;
+        dock->area.height += DOCK_BORDER_WIDTH * 2;
     }
 
     /* screen_resize() depends on this function to call screen_update_areas(),

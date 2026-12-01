@@ -125,6 +125,11 @@ struct _ObNormalMenuEntry {
 
     /* Mask icon */
     RrPixmapMask *mask;
+    /*! A themed icon name (GTK icon theme) shown instead of an image */
+    gchar *icon_name;
+    /*! Shown as a radio item, selected when checked */
+    gboolean radio;
+    gboolean checked;
     RrColor *mask_normal_color;
     RrColor *mask_selected_color;
     RrColor *mask_disabled_color;

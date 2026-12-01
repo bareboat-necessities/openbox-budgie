@@ -83,7 +83,7 @@ void menu_startup(gboolean reconfig)
 
     for (it = config_menu_files; it; it = g_slist_next(it)) {
         if (obt_xml_load_config_file(menu_parse_inst,
-                                     "openbox",
+                                     OB_CONFIG_DIR_NAME,
                                      it->data,
                                      "openbox_menu"))
         {
@@ -105,7 +105,7 @@ void menu_startup(gboolean reconfig)
     }
     if (!loaded) {
         if (obt_xml_load_config_file(menu_parse_inst,
-                                     "openbox",
+                                     OB_CONFIG_DIR_NAME,
                                      "menu.xml",
                                      "openbox_menu"))
         {
@@ -561,6 +561,7 @@ void menu_entry_unref(ObMenuEntry *self)
         case OB_MENU_ENTRY_TYPE_NORMAL:
             RrImageUnref(self->data.normal.icon);
             g_free(self->data.normal.label);
+            g_free(self->data.normal.icon_name);
             g_free(self->data.normal.collate_key);
             while (self->data.normal.actions) {
                 actions_act_unref(self->data.normal.actions->data);

@@ -55,13 +55,10 @@ enum {
     CLIENT_CLOSE
 };
 
-static void set_icon_color(ObMenuEntry *e)
+static void set_icon(ObMenuEntry *e, const gchar *icon_name)
 {
-    e->data.normal.mask_normal_color = ob_rr_theme->menu_color;
-    e->data.normal.mask_selected_color = ob_rr_theme->menu_selected_color;
-    e->data.normal.mask_disabled_color = ob_rr_theme->menu_disabled_color;
-    e->data.normal.mask_disabled_selected_color =
-        ob_rr_theme->menu_disabled_selected_color;
+    g_free(e->data.normal.icon_name);
+    e->data.normal.icon_name = g_strdup(icon_name);
 }
 
 static gboolean client_menu_update(ObMenuFrame *frame, gpointer data)
@@ -273,13 +270,14 @@ static gboolean send_to_menu_update(ObMenuFrame *frame, gpointer data)
 
         e->data.normal.enabled = c->desktop != desk;
 
-        if ((desk == DESKTOP_ALL && c->desktop != DESKTOP_ALL) ||
-            (c->desktop == DESKTOP_ALL && desk == screen_desktop))
-        {
-            e->data.normal.mask = ob_rr_theme->btn_desk->unpressed_mask;
-            set_icon_color(e);
-        } else
-            e->data.normal.mask = NULL;
+        /* a radio-style item marks the window's current desktop */
+        e->data.normal.radio = TRUE;
+        e->data.normal.checked =
+            (desk == DESKTOP_ALL && c->desktop == DESKTOP_ALL) ||
+            (desk != DESKTOP_ALL && c->desktop == desk);
+        /* keep the current choice selectable as a visible state */
+        if (e->data.normal.checked)
+            e->data.normal.enabled = TRUE;
     }
 
     return TRUE; /* show the menu */
@@ -309,13 +307,11 @@ static void client_menu_place(ObMenuFrame *frame, gint *x, gint *y,
         *x = frame->client->frame->area.x;
 
         /* try below the titlebar */
-        *y = frame->client->frame->area.y + frame->client->frame->size.top -
-            frame->client->frame->bwidth;
+        *y = frame->client->frame->area.y + frame->client->frame->size.top;
         menu_frame_move_on_screen(frame, *x, *y, &dx, &dy);
         if (dy != 0) {
             /* try above the titlebar */
-            *y = frame->client->frame->area.y + frame->client->frame->bwidth -
-                frame->area.height;
+            *y = frame->client->frame->area.y - frame->area.height;
             menu_frame_move_on_screen(frame, *x, *y, &dx, &dy);
         }
         if (dy != 0) {
@@ -392,30 +388,25 @@ void client_menu_startup(void)
     menu_add_submenu(menu, CLIENT_LAYER, LAYER_MENU_NAME);
 
     e = menu_add_normal(menu, CLIENT_RESTORE, _("R_estore"), NULL, TRUE);
-    e->data.normal.mask = ob_rr_theme->btn_max->unpressed_toggled_mask;
-    set_icon_color(e);
+    set_icon(e, "window-restore-symbolic");
 
     menu_add_normal(menu, CLIENT_MOVE, _("_Move"), NULL, TRUE);
 
     menu_add_normal(menu, CLIENT_RESIZE, _("Resi_ze"), NULL, TRUE);
 
     e = menu_add_normal(menu, CLIENT_ICONIFY, _("Ico_nify"), NULL, TRUE);
-    e->data.normal.mask = ob_rr_theme->btn_iconify->unpressed_mask;
-    set_icon_color(e);
+    set_icon(e, "window-minimize-symbolic");
 
     e = menu_add_normal(menu, CLIENT_MAXIMIZE, _("Ma_ximize"), NULL, TRUE);
-    e->data.normal.mask = ob_rr_theme->btn_max->unpressed_mask;
-    set_icon_color(e);
+    set_icon(e, "window-maximize-symbolic");
 
     e = menu_add_normal(menu, CLIENT_SHADE, _("_Roll up/down"), NULL, TRUE);
-    e->data.normal.mask = ob_rr_theme->btn_shade->unpressed_mask;
-    set_icon_color(e);
+    set_icon(e, "go-up-symbolic");
 
     menu_add_normal(menu, CLIENT_DECORATE, _("Un/_Decorate"), NULL, TRUE);
 
     menu_add_separator(menu, -1, NULL);
 
     e = menu_add_normal(menu, CLIENT_CLOSE, _("_Close"), NULL, TRUE);
-    e->data.normal.mask = ob_rr_theme->btn_close->unpressed_mask;
-    set_icon_color(e);
+    set_icon(e, "window-close-symbolic");
 }
