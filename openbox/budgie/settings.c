@@ -185,6 +185,7 @@ void settings_set_num_workspaces(guint n)
     if (g_settings_get_int(wm_prefs, "num-workspaces") == (gint)n) return;
     pending_num_workspaces = n;
     g_settings_set_int(wm_prefs, "num-workspaces", n);
+    g_settings_sync();
 }
 
 static void update_attached(void)

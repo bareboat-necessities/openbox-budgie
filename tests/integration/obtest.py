@@ -137,7 +137,7 @@ class Session:
 
     def __init__(self, name, budgie=False, composite=False,
                  screen="1280x800x24", extra_args=(), rc=None,
-                 settings=None):
+                 settings=None, xserver="xvfb"):
         self.name = name
         self.budgie = budgie
         self.composite = composite
@@ -145,6 +145,7 @@ class Session:
         self.extra_args = list(extra_args)
         self.rc = rc
         self.settings = settings or []
+        self.xserver = xserver
         self.procs = []
         self.files = []
         self.tmp = tempfile.mkdtemp(prefix="obtest-")
@@ -208,21 +209,27 @@ class Session:
 
         # X server; -displayfd picks a free display
         r, w = os.pipe()
-        xlog = open(os.path.join(self.logdir, "xvfb.log"), "ab")
+        xlog = open(os.path.join(self.logdir, "xserver.log"), "ab")
         self.files.append(xlog)
-        xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0",
-                                 self.screen, "-nolisten", "tcp",
-                                 "+extension", "Composite",
-                                 "+extension", "RANDR"],
-                                pass_fds=(w,), stdout=xlog,
-                                stderr=subprocess.STDOUT)
-        self.procs.append(xvfb)
+        if self.xserver == "dummy":
+            # Xorg with the dummy driver: a real RandR mode list
+            argv = ["Xorg", "-displayfd", str(w), "-config",
+                    os.path.join(HERE, "xorg", "dummy.conf"), "-noreset",
+                    "-nolisten", "tcp", "-logfile",
+                    os.path.join(self.logdir, "Xorg.log")]
+        else:
+            argv = ["Xvfb", "-displayfd", str(w), "-screen", "0",
+                    self.screen, "-nolisten", "tcp",
+                    "+extension", "Composite", "+extension", "RANDR"]
+        xs = subprocess.Popen(argv, pass_fds=(w,), stdout=xlog,
+                              stderr=subprocess.STDOUT)
+        self.procs.append(xs)
         os.close(w)
         num = b""
         while not num.endswith(b"\n"):
             c = os.read(r, 1)
             if not c:
-                raise RuntimeError("Xvfb did not start")
+                raise RuntimeError("the X server did not start")
             num += c
         os.close(r)
         env["DISPLAY"] = ":" + num.decode().strip()
@@ -288,6 +295,12 @@ class Session:
             self.screenshot("final")
         except Exception:
             pass
+        if getattr(self, "_bus", None) is not None:
+            try:
+                self._bus.close_sync(None)
+            except Exception:
+                pass
+            self._bus = None
         if self.d:
             try:
                 self.d.close()
@@ -343,6 +356,35 @@ class Session:
                       "--object-path", path, "--method", method]
                      + [str(a) for a in args], timeout=timeout)
         return r
+
+    def bus(self):
+        """A Gio connection to the private session bus (kept open)."""
+        if getattr(self, "_bus", None) is None:
+            import gi
+            gi.require_version("Gio", "2.0")
+            from gi.repository import Gio
+            self._bus = Gio.DBusConnection.new_for_address_sync(
+                self.env["DBUS_SESSION_BUS_ADDRESS"],
+                Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+        return self._bus
+
+    def call(self, dest, path, iface, method, params=None, reply=None,
+             timeout=10000):
+        from gi.repository import Gio, GLib
+        return self.bus().call_sync(dest, path, iface, method, params,
+                                    GLib.VariantType(reply) if reply else None,
+                                    Gio.DBusCallFlags.NO_AUTO_START, timeout,
+                                    None)
+
+    def pump(self, seconds=0.2):
+        from gi.repository import GLib
+        ctx = GLib.MainContext.default()
+        end = time.time() + seconds
+        while time.time() < end:
+            while ctx.pending():
+                ctx.iteration(False)
+            time.sleep(0.01)
 
     def dbus_has_owner(self, name):
         r = self.run(["gdbus", "call", "--session", "--dest",
@@ -510,12 +552,14 @@ class SessionTest(unittest.TestCase):
     composite = False
     settings = None
     rc = None
+    xserver = "xvfb"
 
     def setUp(self):
         self.s = Session(self.id().split(".")[-2] + "." +
                          self.id().split(".")[-1],
                          budgie=self.budgie, composite=self.composite,
-                         settings=self.settings, rc=self.rc)
+                         settings=self.settings, rc=self.rc,
+                         xserver=self.xserver)
         try:
             self.s.start()
         except Exception:

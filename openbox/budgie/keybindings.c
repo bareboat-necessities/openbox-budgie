@@ -177,6 +177,17 @@ static gboolean bind_key(const gchar *key, const gchar *xml,
     gchar *displaced = NULL;
     guint state, code;
 
+    {
+        /* keys this keyboard does not have (e.g. XF86Keyboard) are
+           normal; do not let translate_key() warn about them */
+        const gchar *sym = strrchr(key, '-');
+        KeySym ks = XStringToKeysym(sym && sym[1] ? sym + 1 : key);
+        if (ks == NoSymbol || !XKeysymToKeycode(obt_display, ks)) {
+            ob_debug("Shortcut %s for %s is not on this keyboard", key,
+                     source);
+            return FALSE;
+        }
+    }
     if (!translate_key(key, &state, &code) || !code) {
         ob_debug("Shortcut %s for %s is not on this keyboard", key, source);
         return FALSE;

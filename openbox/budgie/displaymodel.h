@@ -87,7 +87,7 @@ typedef struct {
 
 typedef struct {
     gchar *connector;
-    DmMode *mode;          /*!< borrowed from the DmState */
+    DmMode *mode;          /*!< a copy owned by the configuration */
     gint x, y;
     DmTransform transform;
     gboolean primary;
@@ -104,6 +104,7 @@ DmMonitor *dm_monitor_new(const gchar *connector);
 void dm_monitor_free(DmMonitor *m);
 DmMode *dm_mode_new(gint width, gint height, gdouble refresh,
                     gboolean interlaced, gulong xid);
+DmMode *dm_mode_copy(const DmMode *m);
 void dm_mode_free(DmMode *m);
 DmMonitor *dm_state_find(DmState *s, const gchar *connector);
 DmMode *dm_monitor_find_mode(DmMonitor *m, const gchar *id);
