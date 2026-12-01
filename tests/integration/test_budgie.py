@@ -378,8 +378,15 @@ class BudgieBackgroundAndMemory(SessionTest):
         # mapped Mesa and LLVM (~50 MB).  Wallpaper and screenshots went
         # through cairo-xlib, which kept MIT-SHM segments of screen size.
         s = self.s
-        s.gsettings_set("org.gnome.desktop.background", "primary-color",
-                        "'#203040'")
+        bg = "org.gnome.desktop.background"
+        # a missing picture used to pop up an error dialog on every
+        # background change (and that dialog's drawing a shared memory pool)
+        s.gsettings_set(bg, "picture-uri",
+                        "'file:///nonexistent/obtest-wallpaper.png'")
+        s.gsettings_set(bg, "picture-options", "'zoom'")
+        s.settle(0.5)
+        s.gsettings_set(bg, "primary-color", "'#203040'")
+        s.settle(0.5)
         ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
                           "/org/buddiesofbudgie/Screenshot",
                           "org.buddiesofbudgie.BudgieScreenshot",

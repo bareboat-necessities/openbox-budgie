@@ -21,6 +21,10 @@
 #include "keybindings.h"
 #include "../debug.h"
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define SHELL_NAME "org.gnome.Shell"
 #define SHELL_PATH "/org/gnome/Shell"
 

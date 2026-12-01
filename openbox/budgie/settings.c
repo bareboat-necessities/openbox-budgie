@@ -32,6 +32,10 @@
 
 #include <string.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define WM_PREFS   "org.gnome.desktop.wm.preferences"
 #define MUTTER     "org.gnome.mutter"
 #define INTERFACE  "org.gnome.desktop.interface"

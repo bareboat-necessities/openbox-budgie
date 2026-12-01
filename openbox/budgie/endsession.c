@@ -23,6 +23,10 @@
 
 #include <gtk/gtk.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define PATH  "/org/gnome/SessionManager/EndSessionDialog"
 #define IFACE "org.gnome.SessionManager.EndSessionDialog"
 

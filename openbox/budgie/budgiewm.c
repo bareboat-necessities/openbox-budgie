@@ -26,6 +26,10 @@
 #include "obt/prop.h"
 #include "obt/display.h"
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define NAME "org.budgie_desktop.BudgieWM"
 #define PATH "/org/budgie_desktop/BudgieWM"
 

@@ -37,6 +37,7 @@ static FILE     *log_file = NULL;
 static guint     rr_handler_id = 0;
 static guint     obt_handler_id = 0;
 static guint     ob_handler_id = 0;
+static guint     budgie_handler_id = 0;
 static guint     ob_handler_prompt_id = 0;
 static GList    *prompt_queue = NULL;
 static gboolean  allow_prompts = TRUE;
@@ -74,6 +75,13 @@ void ob_debug_startup(void)
     ob_handler_id =
         g_log_set_handler("Openbox", G_LOG_LEVEL_MASK | G_LOG_FLAG_FATAL |
                           G_LOG_FLAG_RECURSION, log_handler, NULL);
+    /* The Budgie integration and the compositor helper report session
+       events (a missing wallpaper, a crashed helper, a shortcut taken over
+       by a setting): logged, never shown in a dialog like the "Openbox"
+       domain's runtime messages. */
+    budgie_handler_id =
+        g_log_set_handler("OpenboxBudgie", G_LOG_LEVEL_MASK | G_LOG_FLAG_FATAL |
+                          G_LOG_FLAG_RECURSION, log_handler, NULL);
     ob_handler_prompt_id =
         g_log_set_handler("Openbox", G_LOG_LEVEL_MASK & ~G_LOG_LEVEL_DEBUG,
                           prompt_handler, NULL);
@@ -87,6 +95,7 @@ void ob_debug_shutdown(void)
     g_log_remove_handler("ObRender", rr_handler_id);
     g_log_remove_handler("Obt", obt_handler_id);
     g_log_remove_handler("Openbox", ob_handler_id);
+    g_log_remove_handler("OpenboxBudgie", budgie_handler_id);
     g_log_remove_handler("Openbox", ob_handler_prompt_id);
 
     if (log_file) {

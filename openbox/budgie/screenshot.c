@@ -30,6 +30,10 @@
 #include <X11/Xutil.h>
 #include <string.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define NAME "org.buddiesofbudgie.BudgieScreenshot"
 #define PATH "/org/buddiesofbudgie/Screenshot"
 

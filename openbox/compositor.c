@@ -30,6 +30,10 @@
 #include <signal.h>
 #include <sys/types.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 static gboolean have_xfixes = FALSE;
 static gint xfixes_event_base = 0;
 static Atom cm_atom = None;

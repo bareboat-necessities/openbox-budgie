@@ -30,6 +30,10 @@
 #include <X11/Xutil.h>
 #include <string.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define SCHEMA "org.gnome.desktop.background"
 
 static GSettings *gs = NULL;
@@ -144,7 +148,14 @@ static GdkPixbuf *load_picture(void)
     path = g_str_has_prefix(uri, "file://") ?
         g_filename_from_uri(uri, NULL, NULL) : g_strdup(uri);
     if (path && (pb = gdk_pixbuf_new_from_file(path, &e)) == NULL) {
-        g_message("Unable to load the background %s: %s", path, e->message);
+        static gchar *reported = NULL;
+        /* every background setting change redraws; say it once */
+        if (g_strcmp0(reported, path)) {
+            g_message("Unable to load the background %s: %s", path,
+                      e->message);
+            g_free(reported);
+            reported = g_strdup(path);
+        }
         g_clear_error(&e);
     }
     g_free(path);

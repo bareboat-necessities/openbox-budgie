@@ -32,6 +32,10 @@
 #include <string.h>
 #include <X11/Xlib.h>
 
+/* runtime messages are logged, not shown in dialogs (see debug.c) */
+#undef G_LOG_DOMAIN
+#define G_LOG_DOMAIN "OpenboxBudgie"
+
 #define WM_KEYS     "org.gnome.desktop.wm.keybindings"
 #define MUTTER_KEYS "org.gnome.mutter.keybindings"
 #define MUTTER      "org.gnome.mutter"
