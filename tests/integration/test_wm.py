@@ -95,8 +95,7 @@ class WindowManagement(SessionTest):
         w = s.create_window("mini", 300, 200)
         # ICCCM iconify request
         s.client_message(w, "WM_CHANGE_STATE", [3])
-        s.settle(0.5)
-        self.assertEqual(s.wm_state(w), 3)  # IconicState
+        wait_for(lambda: s.wm_state(w) == 3, what="IconicState")
         self.assertIn("_NET_WM_STATE_HIDDEN", s.net_state(w))
         s.activate(w)
         self.assertEqual(s.wm_state(w), 1)
@@ -107,13 +106,14 @@ class WindowManagement(SessionTest):
         self.assertEqual(s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0], 4)
         w = s.create_window("ws", 300, 200)
         s.client_message(w, "_NET_WM_DESKTOP", [2, 2])
-        s.settle(0.4)
-        self.assertEqual(s.prop(w, "_NET_WM_DESKTOP")[0], 2)
-        self.assertEqual(s.wm_state(w), 3, "window on another desktop shown")
+        wait_for(lambda: s.prop(w, "_NET_WM_DESKTOP") == [2],
+                 what="the window on desktop 2")
+        wait_for(lambda: s.wm_state(w) == 3,
+                 what="the window hidden on the other desktop")
         s.client_message(s.root, "_NET_CURRENT_DESKTOP", [2, X.CurrentTime])
-        s.settle(0.4)
-        self.assertEqual(s.root_prop("_NET_CURRENT_DESKTOP")[0], 2)
-        self.assertEqual(s.wm_state(w), 1)
+        wait_for(lambda: s.root_prop("_NET_CURRENT_DESKTOP") == [2],
+                 what="desktop 2 current")
+        wait_for(lambda: s.wm_state(w) == 1, what="the window shown")
 
     def test_transient_dialog_and_parent_exit(self):
         s = self.s

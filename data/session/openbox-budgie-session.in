@@ -18,15 +18,17 @@ fi
 
 # Environment variables for the session (like openbox-session):
 # @rcdir@/environment, then $XDG_CONFIG_HOME/openbox-budgie/environment
-for envfile in "@rcdir@/environment" \
-    "${XDG_CONFIG_HOME:-"$HOME/.config"}/openbox-budgie/environment"; do
-    if [ -r "$envfile" ]; then
+load_environment() {
+    if [ -r "$1" ]; then
         set -a
         # shellcheck disable=SC1090
-        . "$envfile"
+        . "$1"
         set +a
     fi
-done
+}
+load_environment "@rcdir@/environment"
+# after the system file, which may change XDG_CONFIG_HOME
+load_environment "${XDG_CONFIG_HOME:-"$HOME/.config"}/openbox-budgie/environment"
 
 # Budgie components and GNOME settings use the desktop name for their
 # defaults (OnlyShowIn=Budgie, gsettings vendor overrides for Budgie).

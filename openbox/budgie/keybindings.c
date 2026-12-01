@@ -181,8 +181,13 @@ static gboolean bind_key(const gchar *key, const gchar *xml,
         /* keys this keyboard does not have (e.g. XF86Keyboard) are
            normal; do not let translate_key() warn about them */
         const gchar *sym = strrchr(key, '-');
-        KeySym ks = XStringToKeysym(sym && sym[1] ? sym + 1 : key);
-        if (ks == NoSymbol || !XKeysymToKeycode(obt_display, ks)) {
+        KeySym ks;
+
+        sym = sym && sym[1] ? sym + 1 : key;
+        /* "0x.." is a raw keycode, which translate_key() handles */
+        ks = g_ascii_strncasecmp(sym, "0x", 2) ? XStringToKeysym(sym) : 0;
+        if (g_ascii_strncasecmp(sym, "0x", 2) &&
+            (ks == NoSymbol || !XKeysymToKeycode(obt_display, ks))) {
             ob_debug("Shortcut %s for %s is not on this keyboard", key,
                      source);
             return FALSE;
@@ -191,6 +196,17 @@ static gboolean bind_key(const gchar *key, const gchar *xml,
     if (!translate_key(key, &state, &code) || !code) {
         ob_debug("Shortcut %s for %s is not on this keyboard", key, source);
         return FALSE;
+    }
+    {
+        /* a raw keycode must exist on this display */
+        int min_code, max_code;
+
+        XDisplayKeycodes(obt_display, &min_code, &max_code);
+        if ((int)code < min_code || (int)code > max_code) {
+            ob_debug("Shortcut %s for %s is not on this keyboard", key,
+                     source);
+            return FALSE;
+        }
     }
     if (!keymerge_claim(km, key, owner, source, &displaced)) {
         g_message("Shortcut %s for %s is already used by %s", key, source,

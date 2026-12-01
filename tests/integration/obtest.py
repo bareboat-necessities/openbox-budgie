@@ -72,6 +72,15 @@ def wait_for(pred, timeout=5.0, interval=0.05, what="condition"):
     raise AssertionError("timed out waiting for %s (last=%r)" % (what, last))
 
 
+def poll(pred, timeout=3.0, interval=0.05):
+    """Like wait_for, but returns False on timeout instead of failing: for
+    helpers whose callers assert the outcome themselves."""
+    try:
+        return wait_for(pred, timeout, interval)
+    except AssertionError:
+        return False
+
+
 TEST_RC = """<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
   <focus><focusNew>yes</focusNew><followMouse>no</followMouse></focus>
@@ -506,11 +515,20 @@ class Session:
         atoms = [self.atom(p) for p in props] + [0, 0]
         self.client_message(win, "_NET_WM_STATE",
                             [action, atoms[0], atoms[1], 1, 0])
-        self.settle(0.4)
+        # wait for the window manager to publish the new state (it may
+        # refuse; the caller asserts the outcome)
+        if action in (0, 1):
+            poll(lambda: all((p in self.net_state(win)) == (action == 1)
+                             for p in props))
+        else:
+            self.settle(0.4)
+        self.settle(0.1)
 
     def activate(self, win):
         self.client_message(win, "_NET_ACTIVE_WINDOW", [2, X.CurrentTime, 0])
-        self.settle(0.3)
+        # focus may go elsewhere (e.g. to a modal child); callers check
+        poll(lambda: self.active_window() == win.id)
+        self.settle(0.1)
 
     def active_window(self):
         v = self.root_prop("_NET_ACTIVE_WINDOW")

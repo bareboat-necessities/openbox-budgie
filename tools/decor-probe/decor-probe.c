@@ -85,8 +85,20 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[a], "--rtl")) s.rtl = TRUE;
         else if (!strcmp(argv[a], "--dark")) s.prefer_dark = TRUE;
         else if (!strcmp(argv[a], "--png") && a + 1 < argc) png = argv[++a];
-        else if (!strcmp(argv[a], "--client") && a + 1 < argc)
-            sscanf(argv[++a], "%dx%d", &cw, &ch);
+        else if (!strcmp(argv[a], "--client") && a + 1 < argc) {
+            gint w, h;
+            gchar end;
+            /* exactly WxH with positive sizes */
+            if (sscanf(argv[++a], "%dx%d%c", &w, &h, &end) != 2 ||
+                w <= 0 || h <= 0)
+            {
+                fprintf(stderr, "openbox-budgie-decor-probe: --client "
+                        "needs WIDTHxHEIGHT, got \"%s\"\n", argv[a]);
+                return 2;
+            }
+            cw = w;
+            ch = h;
+        }
         else if (!strcmp(argv[a], "--help")) {
             printf("usage: openbox-budgie-decor-probe [--theme NAME] "
                    "[--scale N] [--composited] [--rtl] [--dark]\n"

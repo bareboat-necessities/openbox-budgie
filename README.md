@@ -31,7 +31,7 @@ still works with opaque frames.
 
 ## Status
 
-Version 0.1.0.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
+Version 0.1.1.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
 implemented and tested, and the [limitations](#limitations) below.
 
 ## Install
@@ -51,11 +51,14 @@ check them against `SHA256SUMS`, and install with apt so dependencies are
 resolved:
 
     sha256sum -c --ignore-missing SHA256SUMS
+    # 64-bit PC (amd64)
     sudo apt install ./openbox-budgie_*_amd64.deb ./openbox-budgie-session_*_all.deb
+    # 64-bit ARM (arm64)
+    sudo apt install ./openbox-budgie_*_arm64.deb ./openbox-budgie-session_*_all.deb
 
 Builds from a pull request or branch are in the workflow run's artifacts
 (`openbox-budgie-<version>-amd64`, `...-arm64`); they are snapshots, versioned
-`0.1.0~git<date>.<commit>-1`.
+`0.1.1~git<date>.<commit>-1`.
 
 The packages install next to Debian's `openbox` and `budgie-desktop`
 without conflicts and do not change the default session or window manager.
