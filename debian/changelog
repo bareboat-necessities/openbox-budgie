@@ -1,0 +1,6 @@
+openbox-budgie (0.1.0-1) trixie; urgency=medium
+
+  * Initial release of Openbox Budgie, based on Openbox 3.7
+    (upstream commit 3a2fbc65186c54855915490ec3d0b4b2ddc079ea).
+
+ -- Openbox Budgie maintainers <openbox-budgie@users.noreply.github.com>  Tue, 01 Dec 2026 00:00:00 +0000

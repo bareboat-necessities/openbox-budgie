@@ -1,0 +1,9 @@
+#!/bin/sh
+# The full integration suite against the installed packages.
+set -e
+export OB_BUDGIE_WM=/usr/bin/openbox-budgie
+export OB_BUDGIE_PROBE=/usr/libexec/openbox-budgie/openbox-budgie-decor-probe
+export OB_TEST_ARTIFACTS="${AUTOPKGTEST_ARTIFACTS:-${TMPDIR:-/tmp}}/integration"
+cd tests/integration
+python3 -m unittest -v test_wm test_decor test_clients test_menus \
+    test_budgie test_display

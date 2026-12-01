@@ -490,13 +490,11 @@ dist_noinst_DATA = \
 	doc/openbox-budgie-session.1.in \
 	tests/README.md
 
+# COPYING and the upstream CHANGELOG are installed by the packaging
 dist_doc_DATA = \
-	COMPLIANCE \
-	README \
 	README.md \
 	AUTHORS \
-	CHANGELOG \
-	COPYING \
+	COMPLIANCE \
 	doc/rc-mouse-focus.xml
 
 nodist_man_MANS = \
@@ -504,7 +502,10 @@ nodist_man_MANS = \
 	doc/openbox-budgie-session.1
 
 EXTRA_DIST = \
-	config.rpath
+	config.rpath \
+	CHANGELOG \
+	COPYING \
+	README
 
 CLEANFILES = \
 	$(nodist_man_MANS) \

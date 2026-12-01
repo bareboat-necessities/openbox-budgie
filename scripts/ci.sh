@@ -1,0 +1,240 @@
+#!/bin/bash
+# Openbox Budgie build/test entry point, shared by GitHub Actions and local
+# reproduction (see doc/DEVELOPMENT.md).  Run inside a clean Debian 13
+# (trixie) system or container, from the repository root.
+#
+#   scripts/ci.sh version                 print the Debian version for HEAD
+#   scripts/ci.sh deps                    install build dependencies (root)
+#   scripts/ci.sh check                   lint shell/YAML/XML/desktop files
+#   scripts/ci.sh source OUT [VERSION]    build the source package into OUT
+#   scripts/ci.sh binary DSC OUT [any|full]
+#                                         build binary packages from a .dsc
+#   scripts/ci.sh lintian DIR             run lintian on the .changes in DIR
+#   scripts/ci.sh test-deps               install integration test deps
+#   scripts/ci.sh integration WM [OUT]    run the integration tests
+#   scripts/ci.sh sanitizer OUT           ASan/UBSan build + tests
+#   scripts/ci.sh manifest DIR ARCH       write MANIFEST.txt and SHA256SUMS
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$here"
+
+UPSTREAM_COMMIT=3a2fbc65186c54855915490ec3d0b4b2ddc079ea
+export DEBIAN_FRONTEND=noninteractive
+
+die() { echo "ci.sh: $*" >&2; exit 1; }
+
+upstream_version() {
+    sed -n 's/^AC_INIT(\[openbox-budgie\], \[\([^]]*\)\].*/\1/p' configure.ac
+}
+
+# Release tags vX.Y.Z build X.Y.Z-1.  Other commits build
+# <next release>~git<commit time>.<sha>-1, which sorts before the release
+# and after older snapshots, and names the commit.
+debian_version() {
+    local tag ver ts sha
+    tag="$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || true)"
+    ver="$(upstream_version)"
+    [ -n "$ver" ] || die "cannot read the version from configure.ac"
+    if [ -n "$tag" ]; then
+        [ "${tag#v}" = "$ver" ] || die "tag $tag does not match configure.ac version $ver"
+        echo "${ver}-1"
+        return
+    fi
+    ts="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)"
+    sha="$(git rev-parse --short=10 HEAD)"
+    echo "${ver}~git${ts}.${sha}-1"
+}
+
+cmd_version() { debian_version; }
+
+cmd_deps() {
+    apt-get update
+    apt-get install -y --no-install-recommends build-essential devscripts \
+        equivs dpkg-dev lintian git ca-certificates
+    # build dependencies exactly as declared in debian/control
+    apt-get build-dep -y ./
+}
+
+cmd_check() {
+    local f rc=0
+    apt-get install -y --no-install-recommends shellcheck libxml2-utils \
+        desktop-file-utils python3-yaml >/dev/null
+    shellcheck -x scripts/*.sh debian/tests/smoke debian/tests/integration \
+        debian/tests/budgie-session data/compositor/openbox-budgie-compositor \
+        data/autostart/autostart.in || rc=1
+    for f in data/rc.xml data/menu.xml; do xmllint --noout "$f" || rc=1; done
+    for f in data/session/*.desktop.in; do
+        sed 's/@[a-z]*@/\/usr\/bin/g' "$f" > "/tmp/$(basename "${f%.in}")"
+        desktop-file-validate "/tmp/$(basename "${f%.in}")" || rc=1
+    done
+    for f in .github/workflows/*.yml; do
+        python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || rc=1
+    done
+    python3 -m py_compile tests/integration/*.py tests/integration/clients/*.py \
+        tests/session/*.py || rc=1
+    # the upstream baseline recorded in the build matches the provenance
+    grep -q "$UPSTREAM_COMMIT" configure.ac || rc=1
+    return $rc
+}
+
+cmd_source() {
+    local out="${1:?output dir}" version="${2:-}" up tmp src
+    [ -n "$version" ] || version="$(debian_version)"
+    up="${version%-*}"
+    mkdir -p "$out"
+    out="$(cd "$out" && pwd)"
+    tmp="$(mktemp -d)"
+    src="$tmp/openbox-budgie-$up"
+    # the upstream tarball: the tree at HEAD without debian/
+    git archive --format=tar --prefix="openbox-budgie-$up/" HEAD \
+        | tar -x -C "$tmp"
+    rm -rf "$src/debian"
+    (cd "$tmp" && tar --sort=name --owner=0 --group=0 --numeric-owner \
+        --mtime="@$(git -C "$here" log -1 --format=%ct)" \
+        -cJf "openbox-budgie_$up.orig.tar.xz" "openbox-budgie-$up")
+    git archive --format=tar HEAD debian | tar -x -C "$src"
+    if [ "$(dpkg-parsechangelog -l "$src/debian/changelog" -S Version)" != "$version" ]; then
+        (cd "$src" && DEBEMAIL="openbox-budgie@users.noreply.github.com" \
+            DEBFULLNAME="Openbox Budgie CI" \
+            dch --newversion "$version" --distribution trixie \
+                --force-distribution --force-bad-version \
+                "Snapshot build of $(git -C "$here" rev-parse HEAD).")
+    fi
+    (cd "$src" && dpkg-source -b .)
+    cp "$tmp"/openbox-budgie_"$up".orig.tar.xz "$tmp"/*.debian.tar.xz \
+        "$tmp"/*.dsc "$out"/
+    rm -rf "$tmp"
+    echo "source package: $out/openbox-budgie_${version}.dsc"
+}
+
+cmd_binary() {
+    local dsc="${1:?dsc}" out="${2:?output dir}" mode="${3:-full}" tmp
+    mkdir -p "$out"
+    out="$(cd "$out" && pwd)"
+    dsc="$(cd "$(dirname "$dsc")" && pwd)/$(basename "$dsc")"
+    tmp="$(mktemp -d)"
+    (cd "$tmp" && dpkg-source -x "$dsc" src)
+    (cd "$tmp/src" && apt-get build-dep -y ./)
+    # amd64 builds the architecture-independent package once ("full");
+    # other architectures build only the architecture-dependent one
+    if [ "$mode" = any ]; then
+        (cd "$tmp/src" && dpkg-buildpackage -B -us -uc)
+    else
+        (cd "$tmp/src" && dpkg-buildpackage -b -us -uc)
+    fi
+    cp "$tmp"/*.deb "$tmp"/*.changes "$tmp"/*.buildinfo "$out"/
+    rm -rf "$tmp"
+    ls -l "$out"
+}
+
+cmd_lintian() {
+    local dir="${1:?dir}" c rc=0
+    for c in "$dir"/*.changes "$dir"/*.dsc; do
+        [ -e "$c" ] || continue
+        lintian --fail-on error --display-info --pedantic \
+            --suppress-tags-from-file debian/lintian-ci-suppressions "$c" \
+            || rc=1
+    done
+    return $rc
+}
+
+cmd_test_deps() {
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        $(sed -n '/^Tests: integration/,/^Restrictions/p' debian/tests/control \
+          | sed -n 's/^\s*\([a-z0-9][a-z0-9.+-]*\),\?$/\1/p' \
+          | grep -v '^openbox-budgie') ca-certificates
+}
+
+cmd_integration() {
+    local wm="${1:?window manager}" out="${2:-test-artifacts}"
+    mkdir -p "$out"
+    out="$(cd "$out" && pwd)"
+    wm="$(cd "$(dirname "$wm")" && pwd)/$(basename "$wm")"
+    cd tests/integration
+    OB_BUDGIE_WM="$wm" OB_TEST_ARTIFACTS="$out" \
+        python3 -m unittest -v test_wm test_decor test_clients test_menus \
+            test_budgie test_display 2>&1 | tee "$out/integration.log"
+    return "${PIPESTATUS[0]}"
+}
+
+cmd_sanitizer() {
+    local out="${1:?output dir}" b
+    mkdir -p "$out"
+    out="$(cd "$out" && pwd)"
+    b="$(mktemp -d)"
+    cp -a . "$b/src"
+    (cd "$b/src" && ./bootstrap >/dev/null && \
+        ./configure --prefix=/usr --sysconfdir=/etc --libexecdir=/usr/libexec \
+            CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined" \
+            LDFLAGS="-fsanitize=address,undefined" >/dev/null && \
+        make -j"$(nproc)" >/dev/null)
+    # LeakSanitizer reports GTK/fontconfig caches that live until exit;
+    # leaks are reported separately in the log, errors fail the run
+    export ASAN_OPTIONS="detect_leaks=0:abort_on_error=1:halt_on_error=1"
+    export UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+    (cd "$b/src" && xvfb-run -a make check VERBOSE=1) 2>&1 | tee "$out/sanitizer-unit.log"
+    cd "$here/tests/integration"
+    OB_BUDGIE_WM="$b/src/openbox/openbox-budgie" \
+    OB_BUDGIE_PROBE="$b/src/tools/decor-probe/openbox-budgie-decor-probe" \
+    OB_TEST_ARTIFACTS="$out" \
+        python3 -m unittest -v test_wm test_decor test_clients test_menus \
+            test_budgie 2>&1 | tee "$out/sanitizer-integration.log"
+    local rc="${PIPESTATUS[0]}"
+    # any sanitizer report in the window manager logs is a failure
+    if grep -l "ERROR: AddressSanitizer\|runtime error:" -r "$out" --include=wm.log; then
+        rc=1
+    fi
+    return "$rc"
+}
+
+cmd_manifest() {
+    local dir="${1:?dir}" arch="${2:?arch}"
+    (
+        cd "$dir"
+        {
+            echo "project: Openbox Budgie"
+            echo "fork commit: $(git -C "$here" rev-parse HEAD)"
+            echo "upstream base: https://github.com/danakj/openbox $UPSTREAM_COMMIT"
+            echo "debian version: $(debian_version_from_dir .)"
+            echo "architecture: $arch"
+            echo "distribution: Debian $(cat /etc/debian_version) ($(. /etc/os-release; echo "$VERSION_CODENAME"))"
+            echo "build host: $(uname -m) $(uname -r)"
+            echo "compiler: $(gcc --version | head -1)"
+            echo "dpkg-dev: $(dpkg-query -W -f='${Version}' dpkg-dev)"
+            echo "debhelper: $(dpkg-query -W -f='${Version}' debhelper 2>/dev/null || echo n/a)"
+            echo "libgtk-3: $(dpkg-query -W -f='${Version}' libgtk-3-0t64 2>/dev/null || echo n/a)"
+            echo "libmetacity: $(dpkg-query -W -f='${Version}' libmetacity3 2>/dev/null || echo n/a)"
+            echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "files:"
+            ls -1 | grep -v -e '^MANIFEST.txt$' -e '^SHA256SUMS$' | sed 's/^/  /'
+        } > MANIFEST.txt
+        sha256sum -- $(ls -1 | grep -v '^SHA256SUMS$') > SHA256SUMS
+    )
+}
+
+debian_version_from_dir() {
+    local c
+    c="$(ls "$1"/*.changes "$1"/*.dsc 2>/dev/null | head -1 || true)"
+    if [ -n "$c" ]; then
+        sed -n 's/^Version: //p' "$c" | head -1
+    else
+        debian_version
+    fi
+}
+
+sub="${1:-}"; shift || true
+case "$sub" in
+    version) cmd_version "$@" ;;
+    deps) cmd_deps "$@" ;;
+    check) cmd_check "$@" ;;
+    source) cmd_source "$@" ;;
+    binary) cmd_binary "$@" ;;
+    lintian) cmd_lintian "$@" ;;
+    test-deps) cmd_test_deps "$@" ;;
+    integration) cmd_integration "$@" ;;
+    sanitizer) cmd_sanitizer "$@" ;;
+    manifest) cmd_manifest "$@" ;;
+    *) sed -n '2,20p' "$0"; exit 2 ;;
+esac
