@@ -40,6 +40,14 @@ void keyboard_chroot(GList *keylist);
 gboolean keyboard_bind(GList *keylist, struct _ObActionsAct *action, gboolean grab, gboolean no_repeat);
 void keyboard_unbind_all(void);
 
+/*! Is a key (Openbox syntax, e.g. "W-Left") bound at the top level */
+gboolean keyboard_key_bound(const gchar *keystr);
+/*! Remove a top-level key binding and its chain */
+gboolean keyboard_remove_key(const gchar *keystr);
+/*! Grab @keycode alone and run @func when it is pressed and released
+  without another key in between (0 disables) */
+void keyboard_set_overlay_key(guint keycode, void (*func)(void));
+
 gboolean keyboard_event(struct _ObClient *client, const XEvent *e);
 /*! @param break_chroots how many chroots to break. -1 means to break them ALL!
  */

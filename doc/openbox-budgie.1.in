@@ -1,0 +1,88 @@
+.TH OPENBOX-BUDGIE 1 "2026" "Openbox Budgie @version@" "User Commands"
+.SH NAME
+openbox-budgie \- a GTK-decorated window manager derived from Openbox, for Budgie
+.SH SYNOPSIS
+.B openbox-budgie
+[\fIoptions\fR]
+.SH DESCRIPTION
+.B openbox-budgie
+is a window manager for the X Window System derived from Openbox.  It keeps
+Openbox's window management (placement, focus, stacking, workspaces,
+key and mouse bindings, actions, per-application rules and menus) and draws
+window decorations, menus, prompts and popups with GTK 3 using the active
+GTK theme.
+.PP
+In Budgie mode it is the window manager of the
+.B Budgie (Openbox Budgie)
+session: it follows Budgie's settings and provides the D-Bus services that
+Budgie components and gnome-settings-daemon expect from the window manager
+(org.gnome.Shell, org.budgie_desktop.BudgieWM,
+org.gnome.Mutter.DisplayConfig, org.buddiesofbudgie.BudgieScreenshot).
+.SH OPTIONS
+.TP
+.B \-\-help
+Show a summary of the options.
+.TP
+.B \-\-version
+Show the version, the Openbox upstream revision it is based on and the
+decoration backend.
+.TP
+.B \-\-replace
+Replace the running window manager.
+.TP
+.BI \-\-config\-file " FILE"
+Use FILE instead of the default rc.xml.
+.TP
+.B \-\-sm\-disable
+Do not connect to the session manager.
+.TP
+.B \-\-budgie
+Enable Budgie integration.  This is the default when XDG_CURRENT_DESKTOP
+contains "Budgie".
+.TP
+.B \-\-no\-budgie
+Never enable Budgie integration.
+.TP
+.B \-\-import\-openbox\-config \fR[\fB\-\-force\fR]
+Copy rc.xml, menu.xml, autostart and environment from
+~/.config/openbox to ~/.config/openbox-budgie.  Existing files are kept
+unless \-\-force is given.  The Openbox configuration is never modified.
+.TP
+.B \-\-reconfigure
+Tell a running instance to reload its configuration.
+.TP
+.B \-\-restart
+Tell a running instance to restart.
+.TP
+.B \-\-exit
+Tell a running instance to exit.
+.TP
+.BI \-\-startup " CMD"
+Run CMD after starting.
+.TP
+.B \-\-debug\fR, \fB\-\-debug\-focus\fR, \fB\-\-debug\-session\fR, \fB\-\-debug\-xinerama
+Debugging output.
+.SH FILES
+.TP
+.I ~/.config/openbox-budgie/rc.xml
+The user configuration (Openbox rc.xml format).
+.TP
+.I @rcdir@/rc.xml
+The system-wide default configuration.
+.TP
+.I ~/.config/openbox-budgie/menu.xml
+.TQ
+.I @rcdir@/menu.xml
+Menus.
+.TP
+.I ~/.config/openbox-budgie/monitors.ini
+Display configurations stored by the display settings (Budgie mode).
+.SH ENVIRONMENT
+.TP
+.B OPENBOX_BUDGIE_NO_ARGB=1
+Use the default visual for frames (troubleshooting graphics drivers).
+.SH SEE ALSO
+.BR openbox-budgie-session (1),
+.BR picom (1)
+.PP
+https://github.com/bareboat-necessities/openbox-budgie

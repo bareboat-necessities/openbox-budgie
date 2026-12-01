@@ -32,6 +32,9 @@ void mouse_shutdown(gboolean reconfig);
 gboolean mouse_bind(const gchar *buttonstr, ObFrameContext context,
                     ObMouseAction mact, struct _ObActionsAct *action);
 void mouse_unbind_all(void);
+/*! Remove the actions bound to one button/context/action combination */
+void mouse_unbind_button(const gchar *buttonstr, ObFrameContext context,
+                         ObMouseAction mact);
 
 gboolean mouse_event(struct _ObClient *client, XEvent *e);
 

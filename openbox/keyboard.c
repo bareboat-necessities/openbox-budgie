@@ -43,6 +43,10 @@ static ObPopup *popup = NULL;
 static KeyBindingTree *curpos;
 static guint chain_timer = 0;
 static guint repeat_key = 0;
+/* the overlay key (Super_L in Budgie) acts on release when pressed alone */
+static guint overlay_keycode = 0;
+static gboolean overlay_armed = FALSE;
+static void (*overlay_func)(void) = NULL;
 
 static void grab_keys(gboolean grab)
 {
@@ -62,6 +66,8 @@ static void grab_keys(gboolean grab)
             grab_key(config_keyboard_reset_keycode,
                      config_keyboard_reset_state,
                      obt_root(ob_screen), GrabModeAsync);
+        else if (overlay_keycode)
+            grab_key(overlay_keycode, 0, obt_root(ob_screen), GrabModeAsync);
     }
 }
 
@@ -227,11 +233,30 @@ gboolean keyboard_event(ObClient *client, const XEvent *e)
     if (e->type == KeyRelease) {
         grab_key_passive_count(-1);
         repeat_key = 0;
+        if (overlay_keycode && e->xkey.keycode == overlay_keycode) {
+            gboolean run = overlay_armed;
+            overlay_armed = FALSE;
+            if (run && overlay_func) {
+                overlay_func();
+                return TRUE;
+            }
+        }
         return FALSE;
     }
 
     g_assert(e->type == KeyPress);
     grab_key_passive_count(1);
+
+    if (overlay_keycode) {
+        if (e->xkey.keycode == overlay_keycode &&
+            obt_keyboard_only_modmasks(e->xkey.state) == 0 && !curpos)
+        {
+            overlay_armed = TRUE;
+            return TRUE;
+        }
+        /* any other key cancels it (Super+X combinations) */
+        overlay_armed = FALSE;
+    }
 
     if (repeat_key == e->xkey.keycode)
         repeating = TRUE;
@@ -320,6 +345,46 @@ static void node_rebind(KeyBindingTree *node)
     if (node->next_sibling) node_rebind(node->next_sibling);
 }
 
+void keyboard_set_overlay_key(guint keycode, void (*func)(void))
+{
+    overlay_keycode = keycode;
+    overlay_func = func;
+    overlay_armed = FALSE;
+    set_curpos(curpos); /* regrab */
+}
+
+static KeyBindingTree **find_top(const gchar *keystr)
+{
+    KeyBindingTree **pp;
+    guint state, key;
+
+    if (!translate_key(keystr, &state, &key) || !key)
+        return NULL;
+    for (pp = &keyboard_firstnode; *pp; pp = &(*pp)->next_sibling)
+        if ((*pp)->state == state && (*pp)->key == key)
+            return pp;
+    return NULL;
+}
+
+gboolean keyboard_key_bound(const gchar *keystr)
+{
+    return find_top(keystr) != NULL;
+}
+
+gboolean keyboard_remove_key(const gchar *keystr)
+{
+    KeyBindingTree **pp = find_top(keystr), *n;
+
+    if (!pp) return FALSE;
+    keyboard_reset_chains(-1);
+    n = *pp;
+    *pp = n->next_sibling;
+    n->next_sibling = NULL;
+    tree_destroy(n);
+    set_curpos(NULL);
+    return TRUE;
+}
+
 void keyboard_rebind(void)
 {
     KeyBindingTree *old;
@@ -338,7 +403,7 @@ void keyboard_startup(gboolean reconfig)
 {
     grab_keys(TRUE);
     popup = popup_new();
-    popup_set_text_align(popup, RR_JUSTIFY_CENTER);
+    popup_set_text_align(popup, OB_POPUP_ALIGN_CENTER);
     repeat_key = 0;
 }
 

@@ -36,7 +36,6 @@ struct _ObDock
     ObWindow obwin;
 
     Window frame;
-    RrAppearance *a_frame;
 
     /* actual position (when not auto-hidden) */
     Rect area;

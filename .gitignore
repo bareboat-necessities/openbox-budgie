@@ -112,3 +112,25 @@ obt/tests/ddtest
 obt/tests/linktest
 obt/tests/watchtest
 obt/obt_unittests
+# Openbox Budgie
+*.po~
+/openbox/openbox-budgie
+/tools/decor-probe/decor-probe
+/tests/unit/test-accel
+/tests/unit/test-decor
+/tests/unit/test-displayconfig
+/tests/unit/test-keybind-merge
+/data/session/openbox-budgie-session
+/data/session/*.desktop
+/data/session/*.session
+/data/autostart/openbox-budgie-autostart
+/doc/*.1
+/debian/.debhelper/
+/debian/*.debhelper.log
+/debian/*.substvars
+/debian/debhelper-build-stamp
+/debian/files
+/debian/openbox-budgie/
+/debian/openbox-budgie-session/
+/debian/tmp/
+/test-driver

@@ -17,13 +17,11 @@
 */
 
 #include "window.h"
-#include "menuframe.h"
 #include "config.h"
 #include "dock.h"
 #include "client.h"
 #include "frame.h"
 #include "openbox.h"
-#include "prompt.h"
 #include "debug.h"
 #include "grab.h"
 #include "obt/prop.h"
@@ -52,16 +50,12 @@ void window_shutdown(gboolean reconfig)
 Window window_top(ObWindow *self)
 {
     switch (self->type) {
-    case OB_WINDOW_CLASS_MENUFRAME:
-        return WINDOW_AS_MENUFRAME(self)->window;
     case OB_WINDOW_CLASS_DOCK:
         return WINDOW_AS_DOCK(self)->frame;
     case OB_WINDOW_CLASS_CLIENT:
         return WINDOW_AS_CLIENT(self)->frame->window;
     case OB_WINDOW_CLASS_INTERNAL:
         return WINDOW_AS_INTERNAL(self)->window;
-    case OB_WINDOW_CLASS_PROMPT:
-        return WINDOW_AS_PROMPT(self)->super.window;
     }
     g_assert_not_reached();
     return None;
@@ -74,13 +68,8 @@ ObStackingLayer window_layer(ObWindow *self)
         return config_dock_layer;
     case OB_WINDOW_CLASS_CLIENT:
         return ((ObClient*)self)->layer;
-    case OB_WINDOW_CLASS_MENUFRAME:
     case OB_WINDOW_CLASS_INTERNAL:
         return OB_STACKING_LAYER_INTERNAL;
-    case OB_WINDOW_CLASS_PROMPT:
-        /* not used directly for stacking, prompts are managed as clients */
-        g_assert_not_reached();
-        break;
     }
     g_assert_not_reached();
     return None;

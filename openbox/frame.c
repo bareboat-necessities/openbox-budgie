@@ -1,8 +1,9 @@
 /* -*- indent-tabs-mode: nil; tab-width: 4; c-basic-offset: 4; -*-
 
-   frame.c for the Openbox window manager
+   frame.c for the Openbox Budgie window manager
    Copyright (c) 2006        Mikael Magnusson
    Copyright (c) 2003-2007   Dana Jansens
+   Copyright (c) 2026        Openbox Budgie contributors
 
    This program is free software; you can redistribute it and/or modify
    it under the terms of the GNU General Public License as published by
@@ -17,24 +18,49 @@
    See the COPYING file for a copy of the GNU General Public License.
 */
 
+/* Openbox Budgie: the frame no longer consists of one X window per theme
+   element.  The decoration interface (decor.h) measures the frame, and the
+   frame window holds the client plus up to four "strip" windows (top,
+   bottom, left, right) whose background pixmaps carry the GTK-rendered
+   decoration.  Input is classified by geometry (decor_hit_test), so drawing,
+   hit testing, client placement and _NET_FRAME_EXTENTS all come from the
+   same ObDecorGeometry.
+
+   With a compositing manager the frame uses a 32-bit ARGB visual so that
+   GTK theme shadows and rounded corners are drawn in the transparent
+   invisible border, and the input shape limits clicks to the visible frame
+   plus the resize margin.  Without one, there are no invisible borders and
+   rounded corners are cut with a bounding shape. */
+
 #include "frame.h"
 #include "client.h"
 #include "openbox.h"
 #include "grab.h"
 #include "debug.h"
 #include "config.h"
-#include "framerender.h"
+#include "compositor.h"
+#include "gtkui.h"
 #include "focus_cycle.h"
 #include "focus_cycle_indicator.h"
 #include "moveresize.h"
 #include "screen.h"
-#include "obrender/theme.h"
+#include "stacking.h"
+#include "window.h"
 #include "obt/display.h"
 #include "obt/xqueue.h"
 #include "obt/prop.h"
 
+#include <string.h>
+#include <math.h>
+#include <cairo.h>
+#include <X11/Xutil.h>
+#ifdef SHAPE
+#include <X11/extensions/shape.h>
+#endif
+
 #define FRAME_EVENTMASK (EnterWindowMask | LeaveWindowMask | \
                          ButtonPressMask | ButtonReleaseMask | \
+                         ButtonMotionMask | PointerMotionMask | \
                          SubstructureRedirectMask | FocusChangeMask)
 #define ELEMENT_EVENTMASK (ButtonPressMask | ButtonReleaseMask | \
                            ButtonMotionMask | PointerMotionMask | \
@@ -43,196 +69,108 @@
 #define FRAME_ANIMATE_ICONIFY_TIME 150000 /* .15 seconds */
 #define FRAME_ANIMATE_ICONIFY_STEP_TIME (1000 / 60) /* 60 Hz */
 
-#define FRAME_HANDLE_Y(f) (f->size.top + f->client->area.height + f->cbwidth_b)
-
 static void flash_done(gpointer data);
 static gboolean flash_timeout(gpointer data);
-
-static void layout_title(ObFrame *self);
-static void set_theme_statics(ObFrame *self);
-static void free_theme_statics(ObFrame *self);
 static gboolean frame_animate_iconify(gpointer self);
-static void frame_adjust_cursors(ObFrame *self);
+static void frame_render(ObFrame *self);
+static void frame_measure(ObFrame *self);
+static void frame_layout_strips(ObFrame *self);
 
-static Window createWindow(Window parent, Visual *visual,
-                           gulong mask, XSetWindowAttributes *attrib)
+static Visual   *visual = NULL;
+static gint      depth = 0;
+static Colormap  colormap = None;
+static GC        gc = None;
+
+void frame_startup(gboolean reconfig)
 {
-    return XCreateWindow(obt_display, parent, 0, 0, 1, 1, 0,
-                         (visual ? 32 : RrDepth(ob_rr_inst)), InputOutput,
-                         (visual ? visual : RrVisual(ob_rr_inst)),
-                         mask, attrib);
+    XVisualInfo vinfo;
+    const gchar *env;
 
+    if (reconfig) return;
+
+    visual = DefaultVisual(obt_display, ob_screen);
+    depth = DefaultDepth(obt_display, ob_screen);
+    colormap = DefaultColormap(obt_display, ob_screen);
+
+    /* Use an ARGB visual for all frames when the server has one, so the
+       frames do not need to be recreated when a compositing manager starts
+       or stops.  Without a compositor the alpha channel is ignored and we
+       never draw translucent pixels (no invisible borders, shaped corners).
+       OPENBOX_BUDGIE_NO_ARGB=1 forces the default visual (troubleshooting). */
+    env = g_getenv("OPENBOX_BUDGIE_NO_ARGB");
+    if (!(env && *env && *env != '0') &&
+        XMatchVisualInfo(obt_display, ob_screen, 32, TrueColor, &vinfo))
+    {
+        visual = vinfo.visual;
+        depth = 32;
+        colormap = XCreateColormap(obt_display, obt_root(ob_screen),
+                                   visual, AllocNone);
+    }
+    ob_debug("Frames use a %d-bit visual", depth);
 }
 
-static Visual *check_32bit_client(ObClient *c)
+void frame_shutdown(gboolean reconfig)
 {
-    XWindowAttributes wattrib;
-    Status ret;
+    if (reconfig) return;
 
-    /* we're already running at 32 bit depth, yay. we don't need to use their
-       visual */
-    if (RrDepth(ob_rr_inst) == 32)
-        return NULL;
+    if (gc) XFreeGC(obt_display, gc);
+    gc = None;
+    if (colormap && colormap != DefaultColormap(obt_display, ob_screen))
+        XFreeColormap(obt_display, colormap);
+    colormap = None;
+}
 
-    ret = XGetWindowAttributes(obt_display, c->window, &wattrib);
-    g_assert(ret != BadDrawable);
-    g_assert(ret != BadWindow);
+Visual *frame_visual(void) { return visual; }
+gint frame_depth(void) { return depth; }
 
-    if (wattrib.depth == 32)
-        return wattrib.visual;
-    return NULL;
+static Window create_window(Window parent, gulong mask,
+                            XSetWindowAttributes *attrib)
+{
+    mask |= CWColormap | CWBackPixel | CWBorderPixel;
+    attrib->colormap = colormap;
+    attrib->background_pixel = 0;
+    attrib->border_pixel = 0;
+    return XCreateWindow(obt_display, parent, 0, 0, 1, 1, 0, depth,
+                         InputOutput, visual, mask, attrib);
 }
 
 ObFrame *frame_new(ObClient *client)
 {
     XSetWindowAttributes attrib;
-    gulong mask;
     ObFrame *self;
-    Visual *visual;
+    gint i;
 
     self = g_slice_new0(ObFrame);
     self->client = client;
+    self->colormap = colormap;
 
-    visual = check_32bit_client(client);
+    attrib.bit_gravity = NorthWestGravity;
+    self->window = create_window(obt_root(ob_screen), CWBitGravity, &attrib);
 
-    /* create the non-visible decor windows */
-
-    mask = 0;
-    if (visual) {
-        /* client has a 32-bit visual */
-        mask = CWColormap | CWBackPixel | CWBorderPixel;
-        /* create a colormap with the visual */
-        self->colormap = attrib.colormap =
-            XCreateColormap(obt_display, obt_root(ob_screen),
-                            visual, AllocNone);
-        attrib.background_pixel = BlackPixel(obt_display, ob_screen);
-        attrib.border_pixel = BlackPixel(obt_display, ob_screen);
-    }
-    self->window = createWindow(obt_root(ob_screen), visual,
-                                mask, &attrib);
-
-    /* create the visible decor windows */
-
-    mask = 0;
-    if (visual) {
-        /* client has a 32-bit visual */
-        mask = CWColormap | CWBackPixel | CWBorderPixel;
-        attrib.colormap = RrColormap(ob_rr_inst);
-    }
-
-    self->backback = createWindow(self->window, NULL, mask, &attrib);
-    self->backfront = createWindow(self->backback, NULL, mask, &attrib);
-
-    mask |= CWEventMask;
     attrib.event_mask = ELEMENT_EVENTMASK;
-    self->innerleft = createWindow(self->window, NULL, mask, &attrib);
-    self->innertop = createWindow(self->window, NULL, mask, &attrib);
-    self->innerright = createWindow(self->window, NULL, mask, &attrib);
-    self->innerbottom = createWindow(self->window, NULL, mask, &attrib);
-
-    self->innerblb = createWindow(self->innerbottom, NULL, mask, &attrib);
-    self->innerbrb = createWindow(self->innerbottom, NULL, mask, &attrib);
-    self->innerbll = createWindow(self->innerleft, NULL, mask, &attrib);
-    self->innerbrr = createWindow(self->innerright, NULL, mask, &attrib);
-
-    self->title = createWindow(self->window, NULL, mask, &attrib);
-    self->titleleft = createWindow(self->window, NULL, mask, &attrib);
-    self->titletop = createWindow(self->window, NULL, mask, &attrib);
-    self->titletopleft = createWindow(self->window, NULL, mask, &attrib);
-    self->titletopright = createWindow(self->window, NULL, mask, &attrib);
-    self->titleright = createWindow(self->window, NULL, mask, &attrib);
-    self->titlebottom = createWindow(self->window, NULL, mask, &attrib);
-
-    self->topresize = createWindow(self->title, NULL, mask, &attrib);
-    self->tltresize = createWindow(self->title, NULL, mask, &attrib);
-    self->tllresize = createWindow(self->title, NULL, mask, &attrib);
-    self->trtresize = createWindow(self->title, NULL, mask, &attrib);
-    self->trrresize = createWindow(self->title, NULL, mask, &attrib);
-
-    self->left = createWindow(self->window, NULL, mask, &attrib);
-    self->right = createWindow(self->window, NULL, mask, &attrib);
-
-    self->label = createWindow(self->title, NULL, mask, &attrib);
-    self->max = createWindow(self->title, NULL, mask, &attrib);
-    self->close = createWindow(self->title, NULL, mask, &attrib);
-    self->desk = createWindow(self->title, NULL, mask, &attrib);
-    self->shade = createWindow(self->title, NULL, mask, &attrib);
-    self->icon = createWindow(self->title, NULL, mask, &attrib);
-    self->iconify = createWindow(self->title, NULL, mask, &attrib);
-
-    self->handle = createWindow(self->window, NULL, mask, &attrib);
-    self->lgrip = createWindow(self->handle, NULL, mask, &attrib);
-    self->rgrip = createWindow(self->handle, NULL, mask, &attrib);
-
-    self->handleleft = createWindow(self->handle, NULL, mask, &attrib);
-    self->handleright = createWindow(self->handle, NULL, mask, &attrib);
-
-    self->handletop = createWindow(self->window, NULL, mask, &attrib);
-    self->handlebottom = createWindow(self->window, NULL, mask, &attrib);
-    self->lgripleft = createWindow(self->window, NULL, mask, &attrib);
-    self->lgriptop = createWindow(self->window, NULL, mask, &attrib);
-    self->lgripbottom = createWindow(self->window, NULL, mask, &attrib);
-    self->rgripright = createWindow(self->window, NULL, mask, &attrib);
-    self->rgriptop = createWindow(self->window, NULL, mask, &attrib);
-    self->rgripbottom = createWindow(self->window, NULL, mask, &attrib);
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i)
+        self->strip[i] = create_window(self->window, CWEventMask, &attrib);
 
     self->focused = FALSE;
-
-    /* the other stuff is shown based on decor settings */
-    XMapWindow(obt_display, self->label);
-    XMapWindow(obt_display, self->backback);
-    XMapWindow(obt_display, self->backfront);
-
-    self->max_press = self->close_press = self->desk_press =
-        self->iconify_press = self->shade_press = FALSE;
-    self->max_hover = self->close_hover = self->desk_hover =
-        self->iconify_hover = self->shade_hover = FALSE;
+    self->hover = OB_FRAME_CONTEXT_NONE;
+    self->press = OB_FRAME_CONTEXT_NONE;
 
     /* make sure the size will be different the first time, so the extent hints
        will be set */
     STRUT_SET(self->oldsize, -1, -1, -1, -1);
-
-    set_theme_statics(self);
+    self->shadow_prop = -1;
 
     return self;
 }
 
-static void set_theme_statics(ObFrame *self)
-{
-    /* set colors/appearance/sizes for stuff that doesn't change */
-    XResizeWindow(obt_display, self->max,
-                  ob_rr_theme->button_size, ob_rr_theme->button_size);
-    XResizeWindow(obt_display, self->iconify,
-                  ob_rr_theme->button_size, ob_rr_theme->button_size);
-    XResizeWindow(obt_display, self->icon,
-                  ob_rr_theme->button_size + 2, ob_rr_theme->button_size + 2);
-    XResizeWindow(obt_display, self->close,
-                  ob_rr_theme->button_size, ob_rr_theme->button_size);
-    XResizeWindow(obt_display, self->desk,
-                  ob_rr_theme->button_size, ob_rr_theme->button_size);
-    XResizeWindow(obt_display, self->shade,
-                  ob_rr_theme->button_size, ob_rr_theme->button_size);
-    XResizeWindow(obt_display, self->tltresize,
-                  ob_rr_theme->grip_width, ob_rr_theme->paddingy + 1);
-    XResizeWindow(obt_display, self->trtresize,
-                  ob_rr_theme->grip_width, ob_rr_theme->paddingy + 1);
-    XResizeWindow(obt_display, self->tllresize,
-                  ob_rr_theme->paddingx + 1, ob_rr_theme->title_height);
-    XResizeWindow(obt_display, self->trrresize,
-                  ob_rr_theme->paddingx + 1, ob_rr_theme->title_height);
-}
-
-static void free_theme_statics(ObFrame *self)
-{
-}
-
 void frame_free(ObFrame *self)
 {
-    free_theme_statics(self);
+    gint i;
 
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i)
+        if (self->strip_pixmap[i])
+            XFreePixmap(obt_display, self->strip_pixmap[i]);
     XDestroyWindow(obt_display, self->window);
-    if (self->colormap)
-        XFreeColormap(obt_display, self->colormap);
 
     g_slice_free(ObFrame, self);
 }
@@ -241,7 +179,8 @@ void frame_show(ObFrame *self)
 {
     if (!self->visible) {
         self->visible = TRUE;
-        framerender_frame(self);
+        self->need_render = TRUE;
+        frame_render(self);
         /* Grab the server to make sure that the frame window is mapped before
            the client gets its MapNotify, i.e. to make sure the client is
            _visible_ when it gets MapNotify. */
@@ -267,554 +206,359 @@ void frame_hide(ObFrame *self)
 
 void frame_adjust_theme(ObFrame *self)
 {
-    free_theme_statics(self);
-    set_theme_statics(self);
+    self->need_render = TRUE;
+}
+
+void frame_adjust_decor_settings(ObFrame *self)
+{
+    self->geom_generation = 0;
+    frame_adjust_area(self, TRUE, TRUE, FALSE);
+    client_reconfigure(self->client, FALSE);
+}
+
+/* ---------------------------------------------------------------------- */
+/* decoration state                                                        */
+
+static ObDecorType decor_type(ObClient *c)
+{
+    if (c->undecorated || !(c->decorations & OB_FRAME_DECOR_TITLEBAR))
+        return OB_DECOR_TYPE_BORDER;
+
+    switch (c->type) {
+    case OB_CLIENT_TYPE_DIALOG:
+        if (c->attached) return OB_DECOR_TYPE_ATTACHED;
+        return c->modal ? OB_DECOR_TYPE_MODAL_DIALOG : OB_DECOR_TYPE_DIALOG;
+    case OB_CLIENT_TYPE_UTILITY:
+    case OB_CLIENT_TYPE_TOOLBAR:
+        return OB_DECOR_TYPE_UTILITY;
+    case OB_CLIENT_TYPE_MENU:
+        return OB_DECOR_TYPE_MENU;
+    default:
+        return OB_DECOR_TYPE_NORMAL;
+    }
+}
+
+static void build_state(ObFrame *self, ObDecorState *st)
+{
+    ObClient *c = self->client;
+    guint f = 0;
+
+    st->type = decor_type(c);
+    st->variant = c->gtk_theme_variant;
+    st->pad = 0;
+
+    if (self->focused || (self->flashing && self->flash_on))
+        f |= OB_DECOR_FLAG_FOCUSED;
+    if (self->flashing)
+        f |= OB_DECOR_FLAG_FLASHING;
+    if (c->max_horz && c->max_vert)
+        f |= OB_DECOR_FLAG_MAXIMIZED;
+    if (c->shaded)
+        f |= OB_DECOR_FLAG_SHADED;
+    if (c->fullscreen)
+        f |= OB_DECOR_FLAG_FULLSCREEN;
+    if (c->tiled == OB_CLIENT_TILE_LEFT)
+        f |= OB_DECOR_FLAG_TILED_LEFT;
+    else if (c->tiled == OB_CLIENT_TILE_RIGHT)
+        f |= OB_DECOR_FLAG_TILED_RIGHT;
+    if (c->desktop == DESKTOP_ALL)
+        f |= OB_DECOR_FLAG_STUCK;
+    if (c->above)
+        f |= OB_DECOR_FLAG_ABOVE;
+    if (c->decorations & OB_FRAME_DECOR_ICON)
+        f |= OB_DECOR_FLAG_ALLOWS_MENU;
+    if (c->decorations & OB_FRAME_DECOR_ICONIFY)
+        f |= OB_DECOR_FLAG_ALLOWS_MINIMIZE;
+    if (c->decorations & OB_FRAME_DECOR_MAXIMIZE)
+        f |= OB_DECOR_FLAG_ALLOWS_MAXIMIZE;
+    if (c->decorations & OB_FRAME_DECOR_CLOSE)
+        f |= OB_DECOR_FLAG_ALLOWS_CLOSE;
+    if (c->functions & OB_CLIENT_FUNC_RESIZE) {
+        f |= OB_DECOR_FLAG_ALLOWS_HRESIZE;
+        if (!c->shaded)
+            f |= OB_DECOR_FLAG_ALLOWS_VRESIZE;
+    }
+    if (c->functions & OB_CLIENT_FUNC_MOVE)
+        f |= OB_DECOR_FLAG_ALLOWS_MOVE;
+    if (c->functions & OB_CLIENT_FUNC_SHADE)
+        f |= OB_DECOR_FLAG_ALLOWS_SHADE;
+
+    st->flags = f;
+}
+
+/* Does this client get server-side decorations at all? */
+static gboolean wants_decorations(ObClient *c)
+{
+    if (c->fullscreen) return FALSE;
+    if (c->undecorated)
+        return (c->decorations & OB_FRAME_DECOR_BORDER) != 0;
+    return (c->decorations & (OB_FRAME_DECOR_TITLEBAR |
+                              OB_FRAME_DECOR_BORDER)) != 0;
+}
+
+/* Compute self->geom, self->size and self->invisible for the client's
+   current size and state. */
+static void frame_measure(ObFrame *self)
+{
+    ObClient *c = self->client;
+
+    self->decorated = wants_decorations(c);
+
+    if (self->decorated) {
+        build_state(self, &self->dstate);
+        decor_measure(&self->dstate, c->area.width, c->area.height,
+                      &self->geom);
+
+        /* keep frames resizable on themes with hairline borders when there
+           are no invisible resize borders */
+        if (!decor_settings()->composited && config_decor_min_border > 0 &&
+            self->dstate.type != OB_DECOR_TYPE_BORDER)
+        {
+            gint want = config_decor_min_border * decor_settings()->scale;
+            gint have = MIN(self->geom.visible.left,
+                            MIN(self->geom.visible.right,
+                                self->geom.visible.bottom));
+            if (have < want &&
+                !(self->dstate.flags & (OB_DECOR_FLAG_MAXIMIZED |
+                                        OB_DECOR_FLAG_FULLSCREEN)))
+            {
+                self->dstate.pad = want - have;
+                decor_measure(&self->dstate, c->area.width, c->area.height,
+                              &self->geom);
+            }
+        }
+
+        STRUT_SET(self->size,
+                  self->geom.visible.left, self->geom.visible.top,
+                  self->geom.visible.right, self->geom.visible.bottom);
+        STRUT_SET(self->invisible,
+                  self->geom.invisible.left, self->geom.invisible.top,
+                  self->geom.invisible.right, self->geom.invisible.bottom);
+    } else if (c->has_gtk_frame_extents && !c->fullscreen) {
+        /* The client draws its own frame and shadow.  The visible window is
+           the client window minus its shadow, so placement, maximizing and
+           snapping use the window the user sees. */
+        STRUT_SET(self->size,
+                  -c->gtk_frame_extents.left, -c->gtk_frame_extents.top,
+                  -c->gtk_frame_extents.right, -c->gtk_frame_extents.bottom);
+        self->invisible = c->gtk_frame_extents;
+        memset(&self->geom, 0, sizeof(self->geom));
+    } else {
+        STRUT_SET(self->size, 0, 0, 0, 0);
+        STRUT_SET(self->invisible, 0, 0, 0, 0);
+        memset(&self->geom, 0, sizeof(self->geom));
+    }
+    self->geom_generation = decor_cache_generation();
+}
+
+/* Position the strip windows inside the frame window */
+static void frame_layout_strips(ObFrame *self)
+{
+    gint w, h, ch, i;
+    Rect r[OB_FRAME_NUM_STRIPS];
+    Strut *s = &self->size, *v = &self->invisible;
+
+    w = self->area.width + v->left + v->right;
+    h = self->area.height + v->top + v->bottom;
+    ch = self->client->shaded ? 0 : self->client->area.height;
+
+    if (!self->decorated) {
+        for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i) {
+            RECT_SET(self->strip_area[i], 0, 0, 0, 0);
+            XUnmapWindow(obt_display, self->strip[i]);
+        }
+        return;
+    }
+
+    RECT_SET(r[OB_FRAME_STRIP_TOP], 0, 0, w, v->top + s->top);
+    RECT_SET(r[OB_FRAME_STRIP_BOTTOM], 0, v->top + s->top + ch,
+             w, h - (v->top + s->top + ch));
+    RECT_SET(r[OB_FRAME_STRIP_LEFT], 0, v->top + s->top, v->left + s->left, ch);
+    RECT_SET(r[OB_FRAME_STRIP_RIGHT], w - (v->right + s->right),
+             v->top + s->top, v->right + s->right, ch);
+
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i) {
+        if (r[i].width > 0 && r[i].height > 0) {
+            if (!RECT_EQUAL(r[i], self->strip_area[i]))
+                XMoveResizeWindow(obt_display, self->strip[i],
+                                  r[i].x, r[i].y, r[i].width, r[i].height);
+            XMapWindow(obt_display, self->strip[i]);
+        } else
+            XUnmapWindow(obt_display, self->strip[i]);
+        self->strip_area[i] = r[i];
+    }
 }
 
 #ifdef SHAPE
-void frame_adjust_shape_kind(ObFrame *self, int kind)
+static void shape_add_rounded(XRectangle **rects, gint *n, gint x, gint y,
+                              gint w, gint h, const guint radius[4])
 {
-    gint num;
-    XRectangle xrect[2];
-    gboolean shaped;
+    /* approximate rounded corners with one rectangle per scanline in the
+       corner rows, like metacity does for unshaped frames */
+    gint top = MAX(radius[0], radius[1]);
+    gint bottom = MAX(radius[2], radius[3]);
+    gint row;
 
-    shaped = (kind == ShapeBounding && self->client->shaped);
-#ifdef ShapeInput
-    shaped |= (kind == ShapeInput && self->client->shaped_input);
-#endif
-
-    if (!shaped) {
-        /* clear the shape on the frame window */
-        XShapeCombineMask(obt_display, self->window, kind,
-                          self->size.left,
-                          self->size.top,
-                          None, ShapeSet);
-    } else {
-        /* make the frame's shape match the clients */
-        XShapeCombineShape(obt_display, self->window, kind,
-                           self->size.left,
-                           self->size.top,
-                           self->client->window,
-                           kind, ShapeSet);
-
-        num = 0;
-        if (self->decorations & OB_FRAME_DECOR_TITLEBAR) {
-            xrect[0].x = 0;
-            xrect[0].y = 0;
-            xrect[0].width = self->area.width;
-            xrect[0].height = self->size.top;
-            ++num;
+    for (row = 0; row < top && row < h; ++row) {
+        gint il = 0, ir = 0;
+        if ((guint)row < radius[0]) {
+            gdouble d = radius[0] - row - 0.5;
+            il = radius[0] - (gint)(sqrt(radius[0] * radius[0] - d * d) + 0.5);
         }
-
-        if (self->decorations & OB_FRAME_DECOR_HANDLE &&
-            ob_rr_theme->handle_height > 0)
-        {
-            xrect[1].x = 0;
-            xrect[1].y = FRAME_HANDLE_Y(self);
-            xrect[1].width = self->area.width;
-            xrect[1].height = ob_rr_theme->handle_height +
-                self->bwidth * 2;
-            ++num;
+        if ((guint)row < radius[1]) {
+            gdouble d = radius[1] - row - 0.5;
+            ir = radius[1] - (gint)(sqrt(radius[1] * radius[1] - d * d) + 0.5);
         }
-
-        XShapeCombineRectangles(obt_display, self->window,
-                                kind, 0, 0, xrect, num,
-                                ShapeUnion, Unsorted);
+        *rects = g_renew(XRectangle, *rects, *n + 1);
+        (*rects)[*n].x = x + il;
+        (*rects)[*n].y = y + row;
+        (*rects)[*n].width = MAX(0, w - il - ir);
+        (*rects)[*n].height = 1;
+        ++*n;
     }
+    for (row = 0; row < bottom && row < h - top; ++row) {
+        gint il = 0, ir = 0;
+        if ((guint)row < radius[2]) {
+            gdouble d = radius[2] - row - 0.5;
+            il = radius[2] - (gint)(sqrt(radius[2] * radius[2] - d * d) + 0.5);
+        }
+        if ((guint)row < radius[3]) {
+            gdouble d = radius[3] - row - 0.5;
+            ir = radius[3] - (gint)(sqrt(radius[3] * radius[3] - d * d) + 0.5);
+        }
+        *rects = g_renew(XRectangle, *rects, *n + 1);
+        (*rects)[*n].x = x + il;
+        (*rects)[*n].y = y + h - 1 - row;
+        (*rects)[*n].width = MAX(0, w - il - ir);
+        (*rects)[*n].height = 1;
+        ++*n;
+    }
+    *rects = g_renew(XRectangle, *rects, *n + 1);
+    (*rects)[*n].x = x;
+    (*rects)[*n].y = y + top;
+    (*rects)[*n].width = w;
+    (*rects)[*n].height = MAX(0, h - top - bottom);
+    ++*n;
 }
 #endif
+
+void frame_adjust_shape_kind(ObFrame *self, int kind)
+{
+#ifdef SHAPE
+    ObClient *c = self->client;
+    gboolean composited = decor_settings()->composited;
+    gboolean shaped;
+    XRectangle *rects = NULL;
+    gint n = 0, fx, fy, fw, fh;
+    gint cx = self->invisible.left + self->size.left;
+    gint cy = self->invisible.top + self->size.top;
+
+    shaped = (kind == ShapeBounding && c->shaped);
+#ifdef ShapeInput
+    shaped |= (kind == ShapeInput && c->shaped_input);
+#endif
+
+    /* the visible frame rectangle in frame window coordinates */
+    fx = self->invisible.left;
+    fy = self->invisible.top;
+    fw = self->area.width;
+    fh = self->area.height;
+
+    if (shaped) {
+        /* make the frame's shape match the client's, plus the decorations */
+        XShapeCombineShape(obt_display, self->window, kind, cx, cy,
+                           c->window, kind, ShapeSet);
+        if (self->decorated) {
+            gint i;
+            rects = g_new(XRectangle, OB_FRAME_NUM_STRIPS);
+            for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i) {
+                if (i == OB_FRAME_STRIP_LEFT || i == OB_FRAME_STRIP_RIGHT)
+                    continue;
+                if (self->strip_area[i].width <= 0) continue;
+                rects[n].x = self->strip_area[i].x;
+                rects[n].y = self->strip_area[i].y;
+                rects[n].width = self->strip_area[i].width;
+                rects[n].height = self->strip_area[i].height;
+                ++n;
+            }
+            XShapeCombineRectangles(obt_display, self->window, kind, 0, 0,
+                                    rects, n, ShapeUnion, Unsorted);
+        }
+        g_free(rects);
+        return;
+    }
+
+    if (kind == ShapeBounding) {
+        if (self->decorated && !composited &&
+            (self->geom.radius[0] || self->geom.radius[1] ||
+             self->geom.radius[2] || self->geom.radius[3]))
+        {
+            /* no alpha channel available: cut the rounded corners */
+            shape_add_rounded(&rects, &n, fx, fy, fw, fh, self->geom.radius);
+            XShapeCombineRectangles(obt_display, self->window, kind, 0, 0,
+                                    rects, n, ShapeSet, YXBanded);
+        } else
+            XShapeCombineMask(obt_display, self->window, kind, 0, 0,
+                              None, ShapeSet);
+    }
+#ifdef ShapeInput
+    else if (kind == ShapeInput) {
+        if (self->decorated && composited &&
+            (self->invisible.left || self->invisible.top ||
+             self->invisible.right || self->invisible.bottom))
+        {
+            /* clicks in the shadow go through; the resize margin reacts */
+            XRectangle r;
+            r.x = fx - self->geom.resize.left;
+            r.y = fy - self->geom.resize.top;
+            r.width = fw + self->geom.resize.left + self->geom.resize.right;
+            r.height = fh + self->geom.resize.top + self->geom.resize.bottom;
+            XShapeCombineRectangles(obt_display, self->window, kind, 0, 0,
+                                    &r, 1, ShapeSet, Unsorted);
+        } else if (!self->decorated && c->has_gtk_frame_extents) {
+            /* leave a CSD client's input as it set it up */
+            XShapeCombineMask(obt_display, self->window, kind, 0, 0,
+                              None, ShapeSet);
+        } else
+            XShapeCombineMask(obt_display, self->window, kind, 0, 0,
+                              None, ShapeSet);
+    }
+#endif
+    g_free(rects);
+#else
+    (void)self; (void)kind;
+#endif
+}
 
 void frame_adjust_shape(ObFrame *self)
 {
 #ifdef SHAPE
-  frame_adjust_shape_kind(self, ShapeBounding);
+    frame_adjust_shape_kind(self, ShapeBounding);
 #ifdef ShapeInput
-  frame_adjust_shape_kind(self, ShapeInput);
+    frame_adjust_shape_kind(self, ShapeInput);
 #endif
 #endif
+}
+
+void frame_get_extents(ObFrame *self, gulong vals[4])
+{
+    vals[0] = MAX(0, self->size.left);
+    vals[1] = MAX(0, self->size.right);
+    vals[2] = MAX(0, self->size.top);
+    vals[3] = MAX(0, self->size.bottom);
 }
 
 void frame_adjust_area(ObFrame *self, gboolean moved,
                        gboolean resized, gboolean fake)
 {
     if (resized) {
-        /* do this before changing the frame's status like max_horz max_vert */
-        frame_adjust_cursors(self);
-
         self->functions = self->client->functions;
         self->decorations = self->client->decorations;
         self->max_horz = self->client->max_horz;
         self->max_vert = self->client->max_vert;
         self->shaded = self->client->shaded;
 
-        if (self->decorations & OB_FRAME_DECOR_BORDER)
-            self->bwidth = self->client->undecorated ?
-                ob_rr_theme->ubwidth : ob_rr_theme->fbwidth;
-        else
-            self->bwidth = 0;
-
-        if (self->decorations & OB_FRAME_DECOR_BORDER &&
-            !self->client->undecorated)
-        {
-            self->cbwidth_l = self->cbwidth_r = ob_rr_theme->cbwidthx;
-            self->cbwidth_t = self->cbwidth_b = ob_rr_theme->cbwidthy;
-        } else
-            self->cbwidth_l = self->cbwidth_t =
-                self->cbwidth_r = self->cbwidth_b = 0;
-
-        if (self->max_horz) {
-            self->cbwidth_l = self->cbwidth_r = 0;
-            self->width = self->client->area.width;
-            if (self->max_vert)
-                self->cbwidth_b = 0;
-        } else
-            self->width = self->client->area.width +
-                self->cbwidth_l + self->cbwidth_r;
-
-        /* some elements are sized based of the width, so don't let them have
-           negative values */
-        self->width = MAX(self->width,
-                          (ob_rr_theme->grip_width + self->bwidth) * 2 + 1);
-
-        STRUT_SET(self->size,
-                  self->cbwidth_l + (!self->max_horz ? self->bwidth : 0),
-                  self->cbwidth_t +
-                  (!self->max_horz || !self->max_vert ? self->bwidth : 0),
-                  self->cbwidth_r + (!self->max_horz ? self->bwidth : 0),
-                  self->cbwidth_b +
-                  (!self->max_horz || !self->max_vert ? self->bwidth : 0));
-
-        if (self->decorations & OB_FRAME_DECOR_TITLEBAR)
-            self->size.top += ob_rr_theme->title_height + self->bwidth;
-        else if (self->max_horz && self->max_vert) {
-            /* A maximized and undecorated window needs a border on the
-               top of the window to let the user still undecorate/unmaximize the
-               window via the client menu. */
-            self->size.top += self->bwidth;
-        }
-
-        if (self->decorations & OB_FRAME_DECOR_HANDLE &&
-            ob_rr_theme->handle_height > 0)
-        {
-            self->size.bottom += ob_rr_theme->handle_height + self->bwidth;
-        }
-
-        /* position/size and map/unmap all the windows */
-
-        if (!fake) {
-            gint innercornerheight =
-                ob_rr_theme->grip_width - self->size.bottom;
-
-            if (self->cbwidth_l) {
-                XMoveResizeWindow(obt_display, self->innerleft,
-                                  self->size.left - self->cbwidth_l,
-                                  self->size.top,
-                                  self->cbwidth_l, self->client->area.height);
-
-                XMapWindow(obt_display, self->innerleft);
-            } else
-                XUnmapWindow(obt_display, self->innerleft);
-
-            if (self->cbwidth_l && innercornerheight > 0) {
-                XMoveResizeWindow(obt_display, self->innerbll,
-                                  0,
-                                  self->client->area.height - 
-                                  (ob_rr_theme->grip_width -
-                                   self->size.bottom),
-                                  self->cbwidth_l,
-                                  ob_rr_theme->grip_width - self->size.bottom);
-
-                XMapWindow(obt_display, self->innerbll);
-            } else
-                XUnmapWindow(obt_display, self->innerbll);
-
-            if (self->cbwidth_r) {
-                XMoveResizeWindow(obt_display, self->innerright,
-                                  self->size.left + self->client->area.width,
-                                  self->size.top,
-                                  self->cbwidth_r, self->client->area.height);
-
-                XMapWindow(obt_display, self->innerright);
-            } else
-                XUnmapWindow(obt_display, self->innerright);
-
-            if (self->cbwidth_r && innercornerheight > 0) {
-                XMoveResizeWindow(obt_display, self->innerbrr,
-                                  0,
-                                  self->client->area.height - 
-                                  (ob_rr_theme->grip_width -
-                                   self->size.bottom),
-                                  self->cbwidth_r,
-                                  ob_rr_theme->grip_width - self->size.bottom);
-
-                XMapWindow(obt_display, self->innerbrr);
-            } else
-                XUnmapWindow(obt_display, self->innerbrr);
-
-            if (self->cbwidth_t) {
-                XMoveResizeWindow(obt_display, self->innertop,
-                                  self->size.left - self->cbwidth_l,
-                                  self->size.top - self->cbwidth_t,
-                                  self->client->area.width +
-                                  self->cbwidth_l + self->cbwidth_r,
-                                  self->cbwidth_t);
-
-                XMapWindow(obt_display, self->innertop);
-            } else
-                XUnmapWindow(obt_display, self->innertop);
-
-            if (self->cbwidth_b) {
-                XMoveResizeWindow(obt_display, self->innerbottom,
-                                  self->size.left - self->cbwidth_l,
-                                  self->size.top + self->client->area.height,
-                                  self->client->area.width +
-                                  self->cbwidth_l + self->cbwidth_r,
-                                  self->cbwidth_b);
-
-                XMoveResizeWindow(obt_display, self->innerblb,
-                                  0, 0,
-                                  ob_rr_theme->grip_width + self->bwidth,
-                                  self->cbwidth_b);
-                XMoveResizeWindow(obt_display, self->innerbrb,
-                                  self->client->area.width +
-                                  self->cbwidth_l + self->cbwidth_r -
-                                  (ob_rr_theme->grip_width + self->bwidth),
-                                  0,
-                                  ob_rr_theme->grip_width + self->bwidth,
-                                  self->cbwidth_b);
-
-                XMapWindow(obt_display, self->innerbottom);
-                XMapWindow(obt_display, self->innerblb);
-                XMapWindow(obt_display, self->innerbrb);
-            } else {
-                XUnmapWindow(obt_display, self->innerbottom);
-                XUnmapWindow(obt_display, self->innerblb);
-                XUnmapWindow(obt_display, self->innerbrb);
-            }
-
-            if (self->bwidth) {
-                gint titlesides;
-
-                /* height of titleleft and titleright */
-                titlesides = (!self->max_horz ? ob_rr_theme->grip_width : 0);
-
-                XMoveResizeWindow(obt_display, self->titletop,
-                                  ob_rr_theme->grip_width + self->bwidth, 0,
-                                  /* width + bwidth*2 - bwidth*2 - grips*2 */
-                                  self->width - ob_rr_theme->grip_width * 2,
-                                  self->bwidth);
-                XMoveResizeWindow(obt_display, self->titletopleft,
-                                  0, 0,
-                                  ob_rr_theme->grip_width + self->bwidth,
-                                  self->bwidth);
-                XMoveResizeWindow(obt_display, self->titletopright,
-                                  self->client->area.width +
-                                  self->size.left + self->size.right -
-                                  ob_rr_theme->grip_width - self->bwidth,
-                                  0,
-                                  ob_rr_theme->grip_width + self->bwidth,
-                                  self->bwidth);
-
-                if (titlesides > 0) {
-                    XMoveResizeWindow(obt_display, self->titleleft,
-                                      0, self->bwidth,
-                                      self->bwidth,
-                                      titlesides);
-                    XMoveResizeWindow(obt_display, self->titleright,
-                                      self->client->area.width +
-                                      self->size.left + self->size.right -
-                                      self->bwidth,
-                                      self->bwidth,
-                                      self->bwidth,
-                                      titlesides);
-
-                    XMapWindow(obt_display, self->titleleft);
-                    XMapWindow(obt_display, self->titleright);
-                } else {
-                    XUnmapWindow(obt_display, self->titleleft);
-                    XUnmapWindow(obt_display, self->titleright);
-                }
-
-                XMapWindow(obt_display, self->titletop);
-                XMapWindow(obt_display, self->titletopleft);
-                XMapWindow(obt_display, self->titletopright);
-
-                if (self->decorations & OB_FRAME_DECOR_TITLEBAR) {
-                    XMoveResizeWindow(obt_display, self->titlebottom,
-                                      (self->max_horz ? 0 : self->bwidth),
-                                      ob_rr_theme->title_height + self->bwidth,
-                                      self->width,
-                                      self->bwidth);
-
-                    XMapWindow(obt_display, self->titlebottom);
-                } else
-                    XUnmapWindow(obt_display, self->titlebottom);
-            } else {
-                XUnmapWindow(obt_display, self->titlebottom);
-
-                XUnmapWindow(obt_display, self->titletop);
-                XUnmapWindow(obt_display, self->titletopleft);
-                XUnmapWindow(obt_display, self->titletopright);
-                XUnmapWindow(obt_display, self->titleleft);
-                XUnmapWindow(obt_display, self->titleright);
-            }
-
-            if (self->decorations & OB_FRAME_DECOR_TITLEBAR) {
-                XMoveResizeWindow(obt_display, self->title,
-                                  (self->max_horz ? 0 : self->bwidth),
-                                  self->bwidth,
-                                  self->width, ob_rr_theme->title_height);
-
-                XMapWindow(obt_display, self->title);
-
-                if (self->decorations & OB_FRAME_DECOR_GRIPS) {
-                    XMoveResizeWindow(obt_display, self->topresize,
-                                      ob_rr_theme->grip_width,
-                                      0,
-                                      self->width - ob_rr_theme->grip_width *2,
-                                      ob_rr_theme->paddingy + 1);
-
-                    XMoveWindow(obt_display, self->tltresize, 0, 0);
-                    XMoveWindow(obt_display, self->tllresize, 0, 0);
-                    XMoveWindow(obt_display, self->trtresize,
-                                self->width - ob_rr_theme->grip_width, 0);
-                    XMoveWindow(obt_display, self->trrresize,
-                                self->width - ob_rr_theme->paddingx - 1, 0);
-
-                    XMapWindow(obt_display, self->topresize);
-                    XMapWindow(obt_display, self->tltresize);
-                    XMapWindow(obt_display, self->tllresize);
-                    XMapWindow(obt_display, self->trtresize);
-                    XMapWindow(obt_display, self->trrresize);
-                } else {
-                    XUnmapWindow(obt_display, self->topresize);
-                    XUnmapWindow(obt_display, self->tltresize);
-                    XUnmapWindow(obt_display, self->tllresize);
-                    XUnmapWindow(obt_display, self->trtresize);
-                    XUnmapWindow(obt_display, self->trrresize);
-                }
-            } else
-                XUnmapWindow(obt_display, self->title);
-        }
-
-        if ((self->decorations & OB_FRAME_DECOR_TITLEBAR))
-            /* layout the title bar elements */
-            layout_title(self);
-
-        if (!fake) {
-            gint sidebwidth = self->max_horz ? 0 : self->bwidth;
-
-            if (self->bwidth && self->size.bottom) {
-                XMoveResizeWindow(obt_display, self->handlebottom,
-                                  ob_rr_theme->grip_width +
-                                  self->bwidth + sidebwidth,
-                                  self->size.top + self->client->area.height +
-                                  self->size.bottom - self->bwidth,
-                                  self->width - (ob_rr_theme->grip_width +
-                                                 sidebwidth) * 2,
-                                  self->bwidth);
-
-
-                if (sidebwidth) {
-                    XMoveResizeWindow(obt_display, self->lgripleft,
-                                      0,
-                                      self->size.top +
-                                      self->client->area.height +
-                                      self->size.bottom -
-                                      (!self->max_horz ?
-                                       ob_rr_theme->grip_width :
-                                       self->size.bottom - self->cbwidth_b),
-                                      self->bwidth,
-                                      (!self->max_horz ?
-                                       ob_rr_theme->grip_width :
-                                       self->size.bottom - self->cbwidth_b));
-                    XMoveResizeWindow(obt_display, self->rgripright,
-                                  self->size.left +
-                                      self->client->area.width +
-                                      self->size.right - self->bwidth,
-                                      self->size.top +
-                                      self->client->area.height +
-                                      self->size.bottom -
-                                      (!self->max_horz ?
-                                       ob_rr_theme->grip_width :
-                                       self->size.bottom - self->cbwidth_b),
-                                      self->bwidth,
-                                      (!self->max_horz ?
-                                       ob_rr_theme->grip_width :
-                                       self->size.bottom - self->cbwidth_b));
-
-                    XMapWindow(obt_display, self->lgripleft);
-                    XMapWindow(obt_display, self->rgripright);
-                } else {
-                    XUnmapWindow(obt_display, self->lgripleft);
-                    XUnmapWindow(obt_display, self->rgripright);
-                }
-
-                XMoveResizeWindow(obt_display, self->lgripbottom,
-                                  sidebwidth,
-                                  self->size.top + self->client->area.height +
-                                  self->size.bottom - self->bwidth,
-                                  ob_rr_theme->grip_width + self->bwidth,
-                                  self->bwidth);
-                XMoveResizeWindow(obt_display, self->rgripbottom,
-                                  self->size.left + self->client->area.width +
-                                  self->size.right - self->bwidth - sidebwidth-
-                                  ob_rr_theme->grip_width,
-                                  self->size.top + self->client->area.height +
-                                  self->size.bottom - self->bwidth,
-                                  ob_rr_theme->grip_width + self->bwidth,
-                                  self->bwidth);
-
-                XMapWindow(obt_display, self->handlebottom);
-                XMapWindow(obt_display, self->lgripbottom);
-                XMapWindow(obt_display, self->rgripbottom);
-
-                if (self->decorations & OB_FRAME_DECOR_HANDLE &&
-                    ob_rr_theme->handle_height > 0)
-                {
-                    XMoveResizeWindow(obt_display, self->handletop,
-                                      ob_rr_theme->grip_width +
-                                      self->bwidth + sidebwidth,
-                                      FRAME_HANDLE_Y(self),
-                                      self->width - (ob_rr_theme->grip_width +
-                                                     sidebwidth) * 2,
-                                      self->bwidth);
-                    XMapWindow(obt_display, self->handletop);
-
-                    if (self->decorations & OB_FRAME_DECOR_GRIPS) {
-                        XMoveResizeWindow(obt_display, self->handleleft,
-                                          ob_rr_theme->grip_width,
-                                          0,
-                                          self->bwidth,
-                                          ob_rr_theme->handle_height);
-                        XMoveResizeWindow(obt_display, self->handleright,
-                                          self->width -
-                                          ob_rr_theme->grip_width -
-                                          self->bwidth,
-                                          0,
-                                          self->bwidth,
-                                          ob_rr_theme->handle_height);
-
-                        XMoveResizeWindow(obt_display, self->lgriptop,
-                                          sidebwidth,
-                                          FRAME_HANDLE_Y(self),
-                                          ob_rr_theme->grip_width +
-                                          self->bwidth,
-                                          self->bwidth);
-                        XMoveResizeWindow(obt_display, self->rgriptop,
-                                          self->size.left +
-                                          self->client->area.width +
-                                          self->size.right - self->bwidth -
-                                          sidebwidth - ob_rr_theme->grip_width,
-                                          FRAME_HANDLE_Y(self),
-                                          ob_rr_theme->grip_width +
-                                          self->bwidth,
-                                          self->bwidth);
-
-                        XMapWindow(obt_display, self->handleleft);
-                        XMapWindow(obt_display, self->handleright);
-                        XMapWindow(obt_display, self->lgriptop);
-                        XMapWindow(obt_display, self->rgriptop);
-                    } else {
-                        XUnmapWindow(obt_display, self->handleleft);
-                        XUnmapWindow(obt_display, self->handleright);
-                        XUnmapWindow(obt_display, self->lgriptop);
-                        XUnmapWindow(obt_display, self->rgriptop);
-                    }
-                } else {
-                    XUnmapWindow(obt_display, self->handleleft);
-                    XUnmapWindow(obt_display, self->handleright);
-                    XUnmapWindow(obt_display, self->lgriptop);
-                    XUnmapWindow(obt_display, self->rgriptop);
-
-                    XUnmapWindow(obt_display, self->handletop);
-                }
-            } else {
-                XUnmapWindow(obt_display, self->handleleft);
-                XUnmapWindow(obt_display, self->handleright);
-                XUnmapWindow(obt_display, self->lgriptop);
-                XUnmapWindow(obt_display, self->rgriptop);
-
-                XUnmapWindow(obt_display, self->handletop);
-
-                XUnmapWindow(obt_display, self->handlebottom);
-                XUnmapWindow(obt_display, self->lgripleft);
-                XUnmapWindow(obt_display, self->rgripright);
-                XUnmapWindow(obt_display, self->lgripbottom);
-                XUnmapWindow(obt_display, self->rgripbottom);
-            }
-
-            if (self->decorations & OB_FRAME_DECOR_HANDLE &&
-                ob_rr_theme->handle_height > 0)
-            {
-                XMoveResizeWindow(obt_display, self->handle,
-                                  sidebwidth,
-                                  FRAME_HANDLE_Y(self) + self->bwidth,
-                                  self->width, ob_rr_theme->handle_height);
-                XMapWindow(obt_display, self->handle);
-
-                if (self->decorations & OB_FRAME_DECOR_GRIPS) {
-                    XMoveResizeWindow(obt_display, self->lgrip,
-                                      0, 0,
-                                      ob_rr_theme->grip_width,
-                                      ob_rr_theme->handle_height);
-                    XMoveResizeWindow(obt_display, self->rgrip,
-                                      self->width - ob_rr_theme->grip_width,
-                                      0,
-                                      ob_rr_theme->grip_width,
-                                      ob_rr_theme->handle_height);
-
-                    XMapWindow(obt_display, self->lgrip);
-                    XMapWindow(obt_display, self->rgrip);
-                } else {
-                    XUnmapWindow(obt_display, self->lgrip);
-                    XUnmapWindow(obt_display, self->rgrip);
-                }
-            } else {
-                XUnmapWindow(obt_display, self->lgrip);
-                XUnmapWindow(obt_display, self->rgrip);
-
-                XUnmapWindow(obt_display, self->handle);
-            }
-
-            if (self->bwidth && !self->max_horz &&
-                (self->client->area.height + self->size.top +
-                 self->size.bottom) > ob_rr_theme->grip_width * 2)
-            {
-                XMoveResizeWindow(obt_display, self->left,
-                                  0,
-                                  self->bwidth + ob_rr_theme->grip_width,
-                                  self->bwidth,
-                                  self->client->area.height +
-                                  self->size.top + self->size.bottom -
-                                  ob_rr_theme->grip_width * 2);
-
-                XMapWindow(obt_display, self->left);
-            } else
-                XUnmapWindow(obt_display, self->left);
-
-            if (self->bwidth && !self->max_horz &&
-                (self->client->area.height + self->size.top +
-                 self->size.bottom) > ob_rr_theme->grip_width * 2)
-            {
-                XMoveResizeWindow(obt_display, self->right,
-                                  self->client->area.width + self->cbwidth_l +
-                                  self->cbwidth_r + self->bwidth,
-                                  self->bwidth + ob_rr_theme->grip_width,
-                                  self->bwidth,
-                                  self->client->area.height +
-                                  self->size.top + self->size.bottom -
-                                  ob_rr_theme->grip_width * 2);
-
-                XMapWindow(obt_display, self->right);
-            } else
-                XUnmapWindow(obt_display, self->right);
-
-            XMoveResizeWindow(obt_display, self->backback,
-                              self->size.left, self->size.top,
-                              self->client->area.width,
-                              self->client->area.height);
-        }
+        frame_measure(self);
     }
 
     /* shading can change without being moved or resized */
@@ -822,7 +566,7 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
                   self->client->area.width +
                   self->size.left + self->size.right,
                   (self->client->shaded ?
-                   ob_rr_theme->title_height + self->bwidth * 2:
+                   MAX(1, self->size.top + self->size.bottom) :
                    self->client->area.height +
                    self->size.top + self->size.bottom));
 
@@ -835,6 +579,9 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
     }
 
     if (!fake) {
+        if (resized)
+            frame_layout_strips(self);
+
         if (!frame_iconify_animating(self))
             /* move and resize the top level frame.
                shading can change without being moved or resized.
@@ -843,30 +590,44 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
                reflected afterwards.
             */
             XMoveResizeWindow(obt_display, self->window,
-                              self->area.x,
-                              self->area.y,
-                              self->area.width,
-                              self->area.height);
+                              self->area.x - self->invisible.left,
+                              self->area.y - self->invisible.top,
+                              MAX(1, self->area.width + self->invisible.left +
+                                  self->invisible.right),
+                              MAX(1, self->area.height + self->invisible.top +
+                                  self->invisible.bottom));
 
         /* when the client has StaticGravity, it likes to move around.
            also this correctly positions the client when it maps.
            this also needs to be run when the frame's decorations sizes change!
         */
         XMoveWindow(obt_display, self->client->window,
-                    self->size.left, self->size.top);
+                    self->invisible.left + self->size.left,
+                    self->invisible.top + self->size.top);
 
         if (resized) {
+            gint shadow;
+
             self->need_render = TRUE;
-            framerender_frame(self);
+            frame_render(self);
             frame_adjust_shape(self);
+
+            /* tell the compositing manager whether we draw the shadow
+               ourselves, so it can avoid adding a second one (see
+               data/picom.conf) */
+            shadow = self->decorated && decor_settings()->composited &&
+                (self->invisible.left || self->invisible.top ||
+                 self->invisible.right || self->invisible.bottom);
+            if (shadow != self->shadow_prop) {
+                OBT_PROP_SET32(self->window, OB_BUDGIE_FRAME_SHADOW,
+                               CARDINAL, shadow);
+                self->shadow_prop = shadow;
+            }
         }
 
         if (!STRUT_EQUAL(self->size, self->oldsize)) {
             gulong vals[4];
-            vals[0] = self->size.left;
-            vals[1] = self->size.right;
-            vals[2] = self->size.top;
-            vals[3] = self->size.bottom;
+            frame_get_extents(self, vals);
             OBT_PROP_SETA32(self->client->window, NET_FRAME_EXTENTS,
                             CARDINAL, vals, 4);
             OBT_PROP_SETA32(self->client->window, KDE_NET_WM_FRAME_STRUT,
@@ -879,91 +640,138 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
         if (focus_cycle_target == self->client)
             focus_cycle_update_indicator(self->client);
     }
-    if (resized && (self->decorations & OB_FRAME_DECOR_TITLEBAR) &&
-        self->label_width)
-    {
-        XResizeWindow(obt_display, self->label, self->label_width,
-                      ob_rr_theme->label_height);
-    }
 }
 
-static void frame_adjust_cursors(ObFrame *self)
+/* ---------------------------------------------------------------------- */
+/* rendering                                                               */
+
+static ObDecorButtonState button_state(ObDecorButtonType type, gpointer data)
 {
-    if ((self->functions & OB_CLIENT_FUNC_RESIZE) !=
-        (self->client->functions & OB_CLIENT_FUNC_RESIZE) ||
-        self->max_horz != self->client->max_horz ||
-        self->max_vert != self->client->max_vert ||
-        self->shaded != self->client->shaded)
-    {
-        gboolean r = (self->client->functions & OB_CLIENT_FUNC_RESIZE) &&
-            !(self->client->max_horz && self->client->max_vert);
-        gboolean topbot = !self->client->max_vert;
-        gboolean sh = self->client->shaded;
-        XSetWindowAttributes a;
+    ObFrame *self = data;
+    ObFrameContext con;
 
-        /* these ones turn off when max vert, and some when shaded */
-        a.cursor = ob_cursor(r && topbot && !sh ?
-                             OB_CURSOR_NORTH : OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->topresize, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->titletop, CWCursor, &a);
-        a.cursor = ob_cursor(r && topbot ? OB_CURSOR_SOUTH : OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->handle, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->handletop, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->handlebottom, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->innerbottom, CWCursor, &a);
-
-        /* these ones change when shaded */
-        a.cursor = ob_cursor(r ? (sh ? OB_CURSOR_WEST : OB_CURSOR_NORTHWEST) :
-                             OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->titleleft, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->tltresize, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->tllresize, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->titletopleft, CWCursor, &a);
-        a.cursor = ob_cursor(r ? (sh ? OB_CURSOR_EAST : OB_CURSOR_NORTHEAST) :
-                             OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->titleright, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->trtresize, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->trrresize, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->titletopright, CWCursor,&a);
-
-        /* these ones are pretty static */
-        a.cursor = ob_cursor(r ? OB_CURSOR_WEST : OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->left, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->innerleft, CWCursor, &a);
-        a.cursor = ob_cursor(r ? OB_CURSOR_EAST : OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->right, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->innerright, CWCursor, &a);
-        a.cursor = ob_cursor(r ? OB_CURSOR_SOUTHWEST : OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->lgrip, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->handleleft, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->lgripleft, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->lgriptop, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->lgripbottom, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->innerbll, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->innerblb, CWCursor, &a);
-        a.cursor = ob_cursor(r ? OB_CURSOR_SOUTHEAST : OB_CURSOR_NONE);
-        XChangeWindowAttributes(obt_display, self->rgrip, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->handleright, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->rgripright, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->rgriptop, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->rgripbottom, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->innerbrr, CWCursor, &a);
-        XChangeWindowAttributes(obt_display, self->innerbrb, CWCursor, &a);
+    switch (type) {
+    case OB_DECOR_BUTTON_MENU:     con = OB_FRAME_CONTEXT_ICON; break;
+    case OB_DECOR_BUTTON_MINIMIZE: con = OB_FRAME_CONTEXT_ICONIFY; break;
+    case OB_DECOR_BUTTON_MAXIMIZE: con = OB_FRAME_CONTEXT_MAXIMIZE; break;
+    case OB_DECOR_BUTTON_CLOSE:    con = OB_FRAME_CONTEXT_CLOSE; break;
+    default: return OB_DECOR_BUTTON_STATE_NORMAL;
     }
+    if (self->press == con)
+        return self->hover == con ? OB_DECOR_BUTTON_STATE_PRESSED
+                                  : OB_DECOR_BUTTON_STATE_PRELIGHT;
+    if (self->hover == con && self->press == OB_FRAME_CONTEXT_NONE)
+        return OB_DECOR_BUTTON_STATE_PRELIGHT;
+    return OB_DECOR_BUTTON_STATE_NORMAL;
+}
+
+static void upload(Pixmap pix, cairo_surface_t *surf, gint w, gint h)
+{
+    XImage *img;
+
+    cairo_surface_flush(surf);
+    img = XCreateImage(obt_display, visual, depth, ZPixmap, 0,
+                       (char*)cairo_image_surface_get_data(surf), w, h, 32,
+                       cairo_image_surface_get_stride(surf));
+    if (!img) return;
+    img->byte_order = (G_BYTE_ORDER == G_LITTLE_ENDIAN) ? LSBFirst : MSBFirst;
+    if (!gc) gc = XCreateGC(obt_display, pix, 0, NULL);
+    XPutImage(obt_display, pix, gc, img, 0, 0, 0, 0, w, h);
+    img->data = NULL; /* owned by cairo */
+    XDestroyImage(img);
+}
+
+static void frame_render(ObFrame *self)
+{
+    GdkPixbuf *icon = NULL;
+    gint i, cw, ch;
+    gboolean opaque;
+
+    if (frame_iconify_animating(self))
+        return; /* delay redrawing until the animation is done */
+    if (!self->need_render || !self->visible || !self->decorated)
+        return;
+    self->need_render = FALSE;
+
+    /* the decoration state may have changed (focus, flashing, ...) */
+    {
+        gint pad = self->dstate.pad;
+        gboolean relayout = self->geom_generation != decor_cache_generation();
+
+        build_state(self, &self->dstate);
+        self->dstate.pad = pad;
+        if (!relayout) {
+            /* some themes use different shadows for focused and unfocused
+               windows, so the invisible borders can change with focus */
+            ObDecorGeometry g;
+            decor_measure(&self->dstate, self->client->area.width,
+                          self->client->area.height, &g);
+            relayout = memcmp(&g.visible, &self->geom.visible,
+                              sizeof(g.visible)) ||
+                memcmp(&g.invisible, &self->geom.invisible,
+                       sizeof(g.invisible));
+            if (!relayout) self->geom = g; /* buttons may have moved */
+        }
+        if (relayout) {
+            self->need_render = TRUE;
+            frame_adjust_area(self, FALSE, TRUE, FALSE);
+            return; /* frame_adjust_area renders */
+        }
+    }
+
+    if (self->decorations & OB_FRAME_DECOR_ICON) {
+        gint size = 16 * decor_settings()->scale;
+        icon = gtkui_client_icon(self->client, size);
+    }
+
+    cw = self->client->area.width;
+    ch = self->client->area.height;
+    opaque = !decor_settings()->composited || depth != 32;
+
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i) {
+        Rect *r = &self->strip_area[i];
+        cairo_surface_t *surf;
+        cairo_t *cr;
+
+        if (r->width <= 0 || r->height <= 0) continue;
+
+        surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                          r->width, r->height);
+        cr = cairo_create(surf);
+        if (opaque) {
+            /* never leave undefined pixels where nothing can show through */
+            cairo_set_source_rgb(cr, 0, 0, 0);
+            cairo_paint(cr);
+        }
+        cairo_translate(cr, -r->x, -r->y);
+        decor_draw(cr, &self->dstate, cw, ch, self->client->title,
+                   button_state, self, icon);
+        cairo_destroy(cr);
+
+        if (self->strip_pixmap[i])
+            XFreePixmap(obt_display, self->strip_pixmap[i]);
+        self->strip_pixmap[i] = XCreatePixmap(obt_display, self->strip[i],
+                                              r->width, r->height, depth);
+        upload(self->strip_pixmap[i], surf, r->width, r->height);
+        cairo_surface_destroy(surf);
+
+        XSetWindowBackgroundPixmap(obt_display, self->strip[i],
+                                   self->strip_pixmap[i]);
+        XClearWindow(obt_display, self->strip[i]);
+    }
+
+    if (icon) g_object_unref(icon);
 }
 
 void frame_adjust_client_area(ObFrame *self)
 {
-    /* adjust the window which is there to prevent flashing on unmap */
-    XMoveResizeWindow(obt_display, self->backfront, 0, 0,
-                      self->client->area.width,
-                      self->client->area.height);
+    (void)self;
 }
 
 void frame_adjust_state(ObFrame *self)
 {
     self->need_render = TRUE;
-    framerender_frame(self);
+    frame_render(self);
 }
 
 void frame_adjust_focus(ObFrame *self, gboolean hilite)
@@ -973,24 +781,97 @@ void frame_adjust_focus(ObFrame *self, gboolean hilite)
                   self->client->window, hilite);
     self->focused = hilite;
     self->need_render = TRUE;
-    framerender_frame(self);
+    frame_render(self);
     XFlush(obt_display);
 }
 
 void frame_adjust_title(ObFrame *self)
 {
     self->need_render = TRUE;
-    framerender_frame(self);
+    frame_render(self);
 }
 
 void frame_adjust_icon(ObFrame *self)
 {
     self->need_render = TRUE;
-    framerender_frame(self);
+    frame_render(self);
 }
+
+/* ---------------------------------------------------------------------- */
+/* pointer feedback                                                        */
+
+static gboolean is_button_context(ObFrameContext con)
+{
+    return con == OB_FRAME_CONTEXT_ICON || con == OB_FRAME_CONTEXT_ICONIFY ||
+        con == OB_FRAME_CONTEXT_MAXIMIZE || con == OB_FRAME_CONTEXT_CLOSE;
+}
+
+void frame_set_hover(ObFrame *self, ObFrameContext con)
+{
+    if (!is_button_context(con))
+        con = OB_FRAME_CONTEXT_NONE;
+    if (self->hover != con) {
+        self->hover = con;
+        frame_adjust_state(self);
+    }
+}
+
+void frame_set_press(ObFrame *self, ObFrameContext con)
+{
+    if (!is_button_context(con))
+        con = OB_FRAME_CONTEXT_NONE;
+    if (self->press != con) {
+        self->press = con;
+        frame_adjust_state(self);
+    }
+}
+
+static ObCursor context_cursor(ObFrameContext con)
+{
+    switch (con) {
+    case OB_FRAME_CONTEXT_TOP:      return OB_CURSOR_NORTH;
+    case OB_FRAME_CONTEXT_BOTTOM:   return OB_CURSOR_SOUTH;
+    case OB_FRAME_CONTEXT_LEFT:     return OB_CURSOR_WEST;
+    case OB_FRAME_CONTEXT_RIGHT:    return OB_CURSOR_EAST;
+    case OB_FRAME_CONTEXT_TLCORNER: return OB_CURSOR_NORTHWEST;
+    case OB_FRAME_CONTEXT_TRCORNER: return OB_CURSOR_NORTHEAST;
+    case OB_FRAME_CONTEXT_BLCORNER: return OB_CURSOR_SOUTHWEST;
+    case OB_FRAME_CONTEXT_BRCORNER: return OB_CURSOR_SOUTHEAST;
+    default:                        return OB_CURSOR_NONE;
+    }
+}
+
+void frame_update_cursor(ObFrame *self, Window win, ObFrameContext con)
+{
+    gint i;
+    Cursor cur = ob_cursor(context_cursor(con));
+
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i) {
+        if (self->strip[i] == win) {
+            if (self->strip_cursor[i] != cur) {
+                XDefineCursor(obt_display, win, cur);
+                self->strip_cursor[i] = cur;
+            }
+            return;
+        }
+    }
+}
+
+gboolean frame_is_decoration_window(ObFrame *self, Window win)
+{
+    gint i;
+    if (win == self->window) return TRUE;
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i)
+        if (self->strip[i] == win) return TRUE;
+    return FALSE;
+}
+
+/* ---------------------------------------------------------------------- */
 
 void frame_grab_client(ObFrame *self)
 {
+    gint i;
+
     /* DO NOT map the client window here. we used to do that, but it is bogus.
        we need to set up the client's dimensions and everything before we
        send a mapnotify or we create race conditions.
@@ -1014,50 +895,8 @@ void frame_grab_client(ObFrame *self)
 
     /* set all the windows for the frame in the window_map */
     window_add(&self->window, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->backback, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->backfront, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innerleft, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innertop, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innerright, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innerbottom, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innerblb, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innerbll, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innerbrb, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->innerbrr, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->title, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->label, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->max, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->close, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->desk, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->shade, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->icon, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->iconify, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->handle, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->lgrip, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->rgrip, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->topresize, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->tltresize, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->tllresize, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->trtresize, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->trrresize, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->left, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->right, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->titleleft, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->titletop, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->titletopleft, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->titletopright, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->titleright, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->titlebottom, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->handleleft, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->handletop, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->handleright, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->handlebottom, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->lgripleft, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->lgriptop, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->lgripbottom, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->rgripright, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->rgriptop, CLIENT_AS_WINDOW(self->client));
-    window_add(&self->rgripbottom, CLIENT_AS_WINDOW(self->client));
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i)
+        window_add(&self->strip[i], CLIENT_AS_WINDOW(self->client));
 }
 
 static gboolean find_reparent(XEvent *e, gpointer data)
@@ -1072,6 +911,8 @@ static gboolean find_reparent(XEvent *e, gpointer data)
 
 void frame_release_client(ObFrame *self)
 {
+    gint i;
+
     /* if there was any animation going on, kill it */
     if (self->iconify_animation_timer)
         g_source_remove(self->iconify_animation_timer);
@@ -1086,216 +927,10 @@ void frame_release_client(ObFrame *self)
 
     /* remove all the windows for the frame from the window_map */
     window_remove(self->window);
-    window_remove(self->backback);
-    window_remove(self->backfront);
-    window_remove(self->innerleft);
-    window_remove(self->innertop);
-    window_remove(self->innerright);
-    window_remove(self->innerbottom);
-    window_remove(self->innerblb);
-    window_remove(self->innerbll);
-    window_remove(self->innerbrb);
-    window_remove(self->innerbrr);
-    window_remove(self->title);
-    window_remove(self->label);
-    window_remove(self->max);
-    window_remove(self->close);
-    window_remove(self->desk);
-    window_remove(self->shade);
-    window_remove(self->icon);
-    window_remove(self->iconify);
-    window_remove(self->handle);
-    window_remove(self->lgrip);
-    window_remove(self->rgrip);
-    window_remove(self->topresize);
-    window_remove(self->tltresize);
-    window_remove(self->tllresize);
-    window_remove(self->trtresize);
-    window_remove(self->trrresize);
-    window_remove(self->left);
-    window_remove(self->right);
-    window_remove(self->titleleft);
-    window_remove(self->titletop);
-    window_remove(self->titletopleft);
-    window_remove(self->titletopright);
-    window_remove(self->titleright);
-    window_remove(self->titlebottom);
-    window_remove(self->handleleft);
-    window_remove(self->handletop);
-    window_remove(self->handleright);
-    window_remove(self->handlebottom);
-    window_remove(self->lgripleft);
-    window_remove(self->lgriptop);
-    window_remove(self->lgripbottom);
-    window_remove(self->rgripright);
-    window_remove(self->rgriptop);
-    window_remove(self->rgripbottom);
+    for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i)
+        window_remove(self->strip[i]);
 
     if (self->flash_timer) g_source_remove(self->flash_timer);
-}
-
-/* is there anything present between us and the label? */
-static gboolean is_button_present(ObFrame *self, const gchar *lc, gint dir) {
-    for (; *lc != '\0' && lc >= config_title_layout; lc += dir) {
-        if (*lc == ' ') continue; /* it was invalid */
-        if (*lc == 'N' && self->decorations & OB_FRAME_DECOR_ICON)
-            return TRUE;
-        if (*lc == 'D' && self->decorations & OB_FRAME_DECOR_ALLDESKTOPS)
-            return TRUE;
-        if (*lc == 'S' && self->decorations & OB_FRAME_DECOR_SHADE)
-            return TRUE;
-        if (*lc == 'I' && self->decorations & OB_FRAME_DECOR_ICONIFY)
-            return TRUE;
-        if (*lc == 'M' && self->decorations & OB_FRAME_DECOR_MAXIMIZE)
-            return TRUE;
-        if (*lc == 'C' && self->decorations & OB_FRAME_DECOR_CLOSE)
-            return TRUE;
-        if (*lc == 'L') return FALSE;
-    }
-    return FALSE;
-}
-
-static void place_button(ObFrame *self, const char *lc, gint bwidth,
-                         gint left, gint i,
-                         gint *x, gint *button_on, gint *button_x)
-{
-  if (!(*button_on = is_button_present(self, lc, i)))
-    return;
-
-  self->label_width -= bwidth;
-  if (i > 0)
-    *button_x = *x;
-  *x += i * bwidth;
-  if (i < 0) {
-    if (self->label_x <= left || *x > self->label_x) {
-      *button_x = *x;
-    } else {
-      /* the button would have been drawn on top of another button */
-      *button_on = FALSE;
-      self->label_width += bwidth;
-    }
-  }
-}
-
-static void layout_title(ObFrame *self)
-{
-    gchar *lc;
-    gint i;
-
-    const gint bwidth = ob_rr_theme->button_size + ob_rr_theme->paddingx + 1;
-    /* position of the leftmost button */
-    const gint left = ob_rr_theme->paddingx + 1;
-    /* position of the rightmost button */
-    const gint right = self->width;
-
-    /* turn them all off */
-    self->icon_on = self->desk_on = self->shade_on = self->iconify_on =
-        self->max_on = self->close_on = self->label_on = FALSE;
-    self->label_width = self->width - (ob_rr_theme->paddingx + 1) * 2;
-    self->leftmost = self->rightmost = OB_FRAME_CONTEXT_NONE;
-
-    /* figure out what's being shown, find each element's position, and the
-       width of the label
-
-       do the ones before the label, then after the label,
-       i will be +1 the first time through when working to the left,
-       and -1 the second time through when working to the right */
-    for (i = 1; i >= -1; i-=2) {
-        gint x;
-        ObFrameContext *firstcon;
-
-        if (i > 0) {
-            x = left;
-            lc = config_title_layout;
-            firstcon = &self->leftmost;
-        } else {
-            x = right;
-            lc = config_title_layout + strlen(config_title_layout)-1;
-            firstcon = &self->rightmost;
-        }
-
-        /* stop at the end of the string (or the label, which calls break) */
-        for (; *lc != '\0' && lc >= config_title_layout; lc+=i) {
-            if (*lc == 'L') {
-                if (i > 0) {
-                    self->label_on = TRUE;
-                    self->label_x = x;
-                }
-                break; /* break the for loop, do other side of label */
-            } else if (*lc == 'N') {
-                if (firstcon) *firstcon = OB_FRAME_CONTEXT_ICON;
-                /* icon is bigger than buttons */
-                place_button(self, lc, bwidth + 2, left, i, &x, &self->icon_on, &self->icon_x);
-            } else if (*lc == 'D') {
-                if (firstcon) *firstcon = OB_FRAME_CONTEXT_ALLDESKTOPS;
-                place_button(self, lc, bwidth, left, i, &x, &self->desk_on, &self->desk_x);
-            } else if (*lc == 'S') {
-                if (firstcon) *firstcon = OB_FRAME_CONTEXT_SHADE;
-                place_button(self, lc, bwidth, left, i, &x, &self->shade_on, &self->shade_x);
-            } else if (*lc == 'I') {
-                if (firstcon) *firstcon = OB_FRAME_CONTEXT_ICONIFY;
-                place_button(self, lc, bwidth, left, i, &x, &self->iconify_on, &self->iconify_x);
-            } else if (*lc == 'M') {
-                if (firstcon) *firstcon = OB_FRAME_CONTEXT_MAXIMIZE;
-                place_button(self, lc, bwidth, left, i, &x, &self->max_on, &self->max_x);
-            } else if (*lc == 'C') {
-                if (firstcon) *firstcon = OB_FRAME_CONTEXT_CLOSE;
-                place_button(self, lc, bwidth, left, i, &x, &self->close_on, &self->close_x);
-            } else
-                continue; /* don't set firstcon */
-            firstcon = NULL;
-        }
-    }
-
-    /* position and map the elements */
-    if (self->icon_on) {
-        XMapWindow(obt_display, self->icon);
-        XMoveWindow(obt_display, self->icon, self->icon_x,
-                    ob_rr_theme->paddingy);
-    } else
-        XUnmapWindow(obt_display, self->icon);
-
-    if (self->desk_on) {
-        XMapWindow(obt_display, self->desk);
-        XMoveWindow(obt_display, self->desk, self->desk_x,
-                    ob_rr_theme->paddingy + 1);
-    } else
-        XUnmapWindow(obt_display, self->desk);
-
-    if (self->shade_on) {
-        XMapWindow(obt_display, self->shade);
-        XMoveWindow(obt_display, self->shade, self->shade_x,
-                    ob_rr_theme->paddingy + 1);
-    } else
-        XUnmapWindow(obt_display, self->shade);
-
-    if (self->iconify_on) {
-        XMapWindow(obt_display, self->iconify);
-        XMoveWindow(obt_display, self->iconify, self->iconify_x,
-                    ob_rr_theme->paddingy + 1);
-    } else
-        XUnmapWindow(obt_display, self->iconify);
-
-    if (self->max_on) {
-        XMapWindow(obt_display, self->max);
-        XMoveWindow(obt_display, self->max, self->max_x,
-                    ob_rr_theme->paddingy + 1);
-    } else
-        XUnmapWindow(obt_display, self->max);
-
-    if (self->close_on) {
-        XMapWindow(obt_display, self->close);
-        XMoveWindow(obt_display, self->close, self->close_x,
-                    ob_rr_theme->paddingy + 1);
-    } else
-        XUnmapWindow(obt_display, self->close);
-
-    if (self->label_on && self->label_width > 0) {
-        XMapWindow(obt_display, self->label);
-        XMoveWindow(obt_display, self->label, self->label_x,
-                    ob_rr_theme->paddingy);
-    } else
-        XUnmapWindow(obt_display, self->label);
 }
 
 gboolean frame_next_context_from_string(gchar *names, ObFrameContext *cx)
@@ -1390,10 +1025,34 @@ ObFrameContext frame_context_from_string(const gchar *name)
     return OB_FRAME_CONTEXT_NONE;
 }
 
+ObFrameContext frame_context_from_decor_hit(ObDecorHit hit)
+{
+    switch (hit) {
+    case OB_DECOR_HIT_CLIENT:   return OB_FRAME_CONTEXT_CLIENT;
+    case OB_DECOR_HIT_TITLEBAR: return OB_FRAME_CONTEXT_TITLEBAR;
+    case OB_DECOR_HIT_FRAME:    return OB_FRAME_CONTEXT_FRAME;
+    case OB_DECOR_HIT_TOP:      return OB_FRAME_CONTEXT_TOP;
+    case OB_DECOR_HIT_BOTTOM:   return OB_FRAME_CONTEXT_BOTTOM;
+    case OB_DECOR_HIT_LEFT:     return OB_FRAME_CONTEXT_LEFT;
+    case OB_DECOR_HIT_RIGHT:    return OB_FRAME_CONTEXT_RIGHT;
+    case OB_DECOR_HIT_TLCORNER: return OB_FRAME_CONTEXT_TLCORNER;
+    case OB_DECOR_HIT_TRCORNER: return OB_FRAME_CONTEXT_TRCORNER;
+    case OB_DECOR_HIT_BLCORNER: return OB_FRAME_CONTEXT_BLCORNER;
+    case OB_DECOR_HIT_BRCORNER: return OB_FRAME_CONTEXT_BRCORNER;
+    case OB_DECOR_HIT_MENU:     return OB_FRAME_CONTEXT_ICON;
+    case OB_DECOR_HIT_MINIMIZE: return OB_FRAME_CONTEXT_ICONIFY;
+    case OB_DECOR_HIT_MAXIMIZE: return OB_FRAME_CONTEXT_MAXIMIZE;
+    case OB_DECOR_HIT_CLOSE:    return OB_FRAME_CONTEXT_CLOSE;
+    case OB_DECOR_HIT_NONE:
+    default:                    return OB_FRAME_CONTEXT_NONE;
+    }
+}
+
 ObFrameContext frame_context(ObClient *client, Window win, gint x, gint y)
 {
     ObFrame *self;
     ObWindow *obwin;
+    gint i, fx, fy;
 
     if (moveresize_in_progress)
         return OB_FRAME_CONTEXT_MOVE_RESIZE;
@@ -1416,114 +1075,35 @@ ObFrameContext frame_context(ObClient *client, Window win, gint x, gint y)
 
     self = client->frame;
 
-    /* when the user clicks in the corners of the titlebar and the client
-       is fully maximized, then treat it like they clicked in the
-       button that is there */
-    if (self->max_horz && self->max_vert &&
-        (win == self->title || win == self->titletop ||
-         win == self->titleleft || win == self->titletopleft ||
-         win == self->titleright || win == self->titletopright))
-    {
-        /* get the mouse coords in reference to the whole frame */
-        gint fx = x;
-        gint fy = y;
-
-        /* these windows are down a border width from the top of the frame */
-        if (win == self->title ||
-            win == self->titleleft || win == self->titleright)
-            fy += self->bwidth;
-
-        /* title is a border width in from the edge */
-        if (win == self->title)
-            fx += self->bwidth;
-        /* titletop is a bit to the right */
-        else if (win == self->titletop)
-            fx += ob_rr_theme->grip_width + self->bwidth;
-        /* titletopright is way to the right edge */
-        else if (win == self->titletopright)
-            fx += self->area.width - (ob_rr_theme->grip_width + self->bwidth);
-        /* titleright is even more way to the right edge */
-        else if (win == self->titleright)
-            fx += self->area.width - self->bwidth;
-
-        /* figure out if we're over the area that should be considered a
-           button */
-        if (fy < self->bwidth + ob_rr_theme->paddingy + 1 +
-            ob_rr_theme->button_size)
-        {
-            if (fx < (self->bwidth + ob_rr_theme->paddingx + 1 +
-                      ob_rr_theme->button_size))
-            {
-                if (self->leftmost != OB_FRAME_CONTEXT_NONE)
-                    return self->leftmost;
+    /* translate to frame window coordinates */
+    fx = x;
+    fy = y;
+    if (win != self->window) {
+        for (i = 0; i < OB_FRAME_NUM_STRIPS; ++i)
+            if (win == self->strip[i]) {
+                fx += self->strip_area[i].x;
+                fy += self->strip_area[i].y;
+                break;
             }
-            else if (fx >= (self->area.width -
-                            (self->bwidth + ob_rr_theme->paddingx + 1 +
-                             ob_rr_theme->button_size)))
-            {
-                if (self->rightmost != OB_FRAME_CONTEXT_NONE)
-                    return self->rightmost;
-            }
-        }
-
-        /* there is no resizing maximized windows so make them the titlebar
-           context */
-        return OB_FRAME_CONTEXT_TITLEBAR;
+        if (i == OB_FRAME_NUM_STRIPS)
+            return OB_FRAME_CONTEXT_NONE;
     }
-    else if (self->max_vert &&
-             (win == self->titletop || win == self->topresize))
-        /* can't resize vertically when max vert */
-        return OB_FRAME_CONTEXT_TITLEBAR;
-    else if (self->shaded &&
-             (win == self->titletop || win == self->topresize))
-        /* can't resize vertically when shaded */
-        return OB_FRAME_CONTEXT_TITLEBAR;
 
-    if (win == self->window)            return OB_FRAME_CONTEXT_FRAME;
-    if (win == self->label)             return OB_FRAME_CONTEXT_TITLEBAR;
-    if (win == self->handle)            return OB_FRAME_CONTEXT_BOTTOM;
-    if (win == self->handletop)         return OB_FRAME_CONTEXT_BOTTOM;
-    if (win == self->handlebottom)      return OB_FRAME_CONTEXT_BOTTOM;
-    if (win == self->handleleft)        return OB_FRAME_CONTEXT_BLCORNER;
-    if (win == self->lgrip)             return OB_FRAME_CONTEXT_BLCORNER;
-    if (win == self->lgripleft)         return OB_FRAME_CONTEXT_BLCORNER;
-    if (win == self->lgriptop)          return OB_FRAME_CONTEXT_BLCORNER;
-    if (win == self->lgripbottom)       return OB_FRAME_CONTEXT_BLCORNER;
-    if (win == self->handleright)       return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->rgrip)             return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->rgripright)        return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->rgriptop)          return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->rgripbottom)       return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->title)             return OB_FRAME_CONTEXT_TITLEBAR;
-    if (win == self->titlebottom)       return OB_FRAME_CONTEXT_TITLEBAR;
-    if (win == self->titleleft)         return OB_FRAME_CONTEXT_TLCORNER;
-    if (win == self->titletopleft)      return OB_FRAME_CONTEXT_TLCORNER;
-    if (win == self->titleright)        return OB_FRAME_CONTEXT_TRCORNER;
-    if (win == self->titletopright)     return OB_FRAME_CONTEXT_TRCORNER;
-    if (win == self->titletop)          return OB_FRAME_CONTEXT_TOP;
-    if (win == self->topresize)         return OB_FRAME_CONTEXT_TOP;
-    if (win == self->tltresize)         return OB_FRAME_CONTEXT_TLCORNER;
-    if (win == self->tllresize)         return OB_FRAME_CONTEXT_TLCORNER;
-    if (win == self->trtresize)         return OB_FRAME_CONTEXT_TRCORNER;
-    if (win == self->trrresize)         return OB_FRAME_CONTEXT_TRCORNER;
-    if (win == self->left)              return OB_FRAME_CONTEXT_LEFT;
-    if (win == self->right)             return OB_FRAME_CONTEXT_RIGHT;
-    if (win == self->innertop)          return OB_FRAME_CONTEXT_TITLEBAR;
-    if (win == self->innerleft)         return OB_FRAME_CONTEXT_LEFT;
-    if (win == self->innerbottom)       return OB_FRAME_CONTEXT_BOTTOM;
-    if (win == self->innerright)        return OB_FRAME_CONTEXT_RIGHT;
-    if (win == self->innerbll)          return OB_FRAME_CONTEXT_BLCORNER;
-    if (win == self->innerblb)          return OB_FRAME_CONTEXT_BLCORNER;
-    if (win == self->innerbrr)          return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->innerbrb)          return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->max)               return OB_FRAME_CONTEXT_MAXIMIZE;
-    if (win == self->iconify)           return OB_FRAME_CONTEXT_ICONIFY;
-    if (win == self->close)             return OB_FRAME_CONTEXT_CLOSE;
-    if (win == self->icon)              return OB_FRAME_CONTEXT_ICON;
-    if (win == self->desk)              return OB_FRAME_CONTEXT_ALLDESKTOPS;
-    if (win == self->shade)             return OB_FRAME_CONTEXT_SHADE;
+    if (!self->decorated) {
+        /* an undecorated frame only exposes itself around a shaped client */
+        return OB_FRAME_CONTEXT_FRAME;
+    }
 
-    return OB_FRAME_CONTEXT_NONE;
+    {
+        ObFrameContext con = frame_context_from_decor_hit(
+            decor_hit_test(&self->geom, &self->dstate, fx, fy));
+
+        /* the client window covers its own area, so a hit there means the
+           frame window itself got the event (e.g. around a shaped client) */
+        if (con == OB_FRAME_CONTEXT_CLIENT)
+            return OB_FRAME_CONTEXT_FRAME;
+        return con;
+    }
 }
 
 void frame_client_gravity(ObFrame *self, gint *x, gint *y)
@@ -1676,17 +1256,12 @@ static gboolean flash_timeout(gpointer data)
         self->flashing = FALSE;
 
     if (!self->flashing) {
-        if (self->focused != self->flash_on)
-            frame_adjust_focus(self, self->focused);
-
+        frame_adjust_state(self);
         return FALSE; /* we are done */
     }
 
     self->flash_on = !self->flash_on;
-    if (!self->focused) {
-        frame_adjust_focus(self, self->flash_on);
-        self->focused = FALSE;
-    }
+    frame_adjust_state(self);
 
     return TRUE; /* go again */
 }
@@ -1725,6 +1300,7 @@ static gboolean frame_animate_iconify(gpointer p)
     gint64 now;
     gulong time;
     gboolean iconifying;
+    gint titleh = MAX(1, self->size.top + self->invisible.top);
 
     if (self->client->icon_geometry.width == 0) {
         /* there is no icon geometry set so just go straight down */
@@ -1732,7 +1308,7 @@ static gboolean frame_animate_iconify(gpointer p)
 
         a = screen_physical_area_monitor(screen_find_monitor(&self->area));
         iconx = self->area.x + self->area.width / 2 + 32;
-        icony = a->y + a->width;
+        icony = a->y + a->height;
         iconw = 64;
     } else {
         iconx = self->client->icon_geometry.x;
@@ -1748,25 +1324,26 @@ static gboolean frame_animate_iconify(gpointer p)
 
     if ((time > 0 && iconifying) || (time == 0 && !iconifying)) {
         /* start where the frame is supposed to be */
-        x = self->area.x;
-        y = self->area.y;
-        w = self->area.width;
-        h = self->area.height;
+        x = self->area.x - self->invisible.left;
+        y = self->area.y - self->invisible.top;
+        w = self->area.width + self->invisible.left + self->invisible.right;
+        h = self->area.height + self->invisible.top + self->invisible.bottom;
     } else {
         /* start at the icon */
         x = iconx;
         y = icony;
         w = iconw;
-        h = self->size.top; /* just the titlebar */
+        h = titleh; /* just the titlebar */
     }
 
     if (time > 0) {
         glong dx, dy, dw;
         glong elapsed;
 
-        dx = self->area.x - iconx;
-        dy = self->area.y - icony;
-        dw = self->area.width - self->bwidth * 2 - iconw;
+        dx = self->area.x - self->invisible.left - iconx;
+        dy = self->area.y - self->invisible.top - icony;
+        dw = self->area.width + self->invisible.left +
+            self->invisible.right - iconw;
          /* if restoring, we move in the opposite direction */
         if (!iconifying) { dx = -dx; dy = -dy; dw = -dw; }
 
@@ -1774,10 +1351,10 @@ static gboolean frame_animate_iconify(gpointer p)
         x = x - (dx * elapsed) / FRAME_ANIMATE_ICONIFY_TIME;
         y = y - (dy * elapsed) / FRAME_ANIMATE_ICONIFY_TIME;
         w = w - (dw * elapsed) / FRAME_ANIMATE_ICONIFY_TIME;
-        h = self->size.top; /* just the titlebar */
+        h = titleh; /* just the titlebar */
     }
 
-    XMoveResizeWindow(obt_display, self->window, x, y, w, h);
+    XMoveResizeWindow(obt_display, self->window, x, y, MAX(1, w), MAX(1, h));
     XFlush(obt_display);
 
     return time > 0; /* repeat until we're out of time */
@@ -1805,10 +1382,14 @@ void frame_end_iconify_animation(gpointer data)
     self->iconify_animation_timer = 0;
 
     XMoveResizeWindow(obt_display, self->window,
-                      self->area.x, self->area.y,
-                      self->area.width, self->area.height);
+                      self->area.x - self->invisible.left,
+                      self->area.y - self->invisible.top,
+                      MAX(1, self->area.width + self->invisible.left +
+                          self->invisible.right),
+                      MAX(1, self->area.height + self->invisible.top +
+                          self->invisible.bottom));
     /* we delay re-rendering until after we're done animating */
-    framerender_frame(self);
+    frame_render(self);
     XFlush(obt_display);
 }
 
@@ -1821,7 +1402,7 @@ void frame_begin_iconify_animation(ObFrame *self, gboolean iconifying)
 
     /* if there is no titlebar, just don't animate for now
        XXX it would be nice tho.. */
-    if (!(self->decorations & OB_FRAME_DECOR_TITLEBAR))
+    if (!self->decorated || !(self->decorations & OB_FRAME_DECOR_TITLEBAR))
         return;
 
     /* get the current time */
@@ -1852,7 +1433,7 @@ void frame_begin_iconify_animation(ObFrame *self, gboolean iconifying)
                                FRAME_ANIMATE_ICONIFY_STEP_TIME,
                                frame_animate_iconify, self,
                                frame_end_iconify_animation);
-                               
+
 
         /* do the first step */
         frame_animate_iconify(self);

@@ -17,6 +17,7 @@
 */
 
 #include "actions.h"
+#include <string.h>
 #include "gettext.h"
 #include "grab.h"
 #include "screen.h"
@@ -284,6 +285,25 @@ ObActionsAct* actions_parse(xmlNodePtr node)
         g_free(name);
     }
 
+    return act;
+}
+
+ObActionsAct* actions_parse_xml_string(const gchar *xml)
+{
+    xmlDocPtr doc;
+    xmlNodePtr root;
+    ObActionsAct *act = NULL;
+
+    doc = xmlReadMemory(xml, strlen(xml), "openbox-budgie-action.xml", NULL,
+                        XML_PARSE_NONET | XML_PARSE_NOBLANKS);
+    if (!doc) {
+        g_message("Invalid action XML: %s", xml);
+        return NULL;
+    }
+    root = xmlDocGetRootElement(doc);
+    if (root && !xmlStrcasecmp(root->name, (const xmlChar*)"action"))
+        act = actions_parse(root);
+    xmlFreeDoc(doc);
     return act;
 }
 

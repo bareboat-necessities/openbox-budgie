@@ -201,10 +201,15 @@ typedef enum {
     OBT_PROP_KDE_NET_WM_FRAME_STRUT,
     OBT_PROP_KDE_NET_WM_WINDOW_TYPE_OVERRIDE,
 
-/*
-    OBT_PROP_ROOTPMAPID,
-    OBT_PROP_ESETROOTID,
-*/
+    /* GTK atoms */
+
+    OBT_PROP_GTK_FRAME_EXTENTS,
+    OBT_PROP_GTK_THEME_VARIANT,
+    OBT_PROP_GTK_SHOW_WINDOW_MENU,
+
+    /* root window background (pseudo-transparency) */
+    OBT_PROP_XROOTPMAP_ID,
+    OBT_PROP_ESETROOT_PMAP_ID,
 
     /* Openbox specific atoms */
 
@@ -223,6 +228,9 @@ typedef enum {
     OBT_PROP_OB_APP_GROUP_NAME,
     OBT_PROP_OB_APP_GROUP_CLASS,
     OBT_PROP_OB_APP_TYPE,
+
+    /* Openbox Budgie specific atoms */
+    OBT_PROP_OB_BUDGIE_FRAME_SHADOW,
 
     OBT_PROP_NUM_ATOMS
 } ObtPropAtom;

@@ -1,5 +1,8 @@
 AC_PREREQ([2.54])
-AC_INIT([openbox], [3.7], [http://bugzilla.icculus.org])
+AC_INIT([openbox-budgie], [0.1.0],
+        [https://github.com/bareboat-necessities/openbox-budgie/issues],
+        [openbox-budgie],
+        [https://github.com/bareboat-necessities/openbox-budgie])
 AC_CONFIG_SRCDIR([openbox/openbox.c])
 
 AM_INIT_AUTOMAKE([foreign])
@@ -7,6 +10,18 @@ AM_SILENT_RULES([yes])
 
 OB_VERSION=$PACKAGE_VERSION
 AC_SUBST(OB_VERSION)
+
+dnl The Openbox release this fork is derived from, and the exact upstream
+dnl commit that was imported.  See doc/UPSTREAM.md for the update procedure.
+OB_UPSTREAM_VERSION=3.7
+OB_UPSTREAM_COMMIT=3a2fbc65186c54855915490ec3d0b4b2ddc079ea
+AC_SUBST(OB_UPSTREAM_VERSION)
+AC_SUBST(OB_UPSTREAM_COMMIT)
+
+dnl Optional build identification (e.g. the git commit of this fork), set by
+dnl the Debian packaging and CI.  Shown by --version.
+AC_ARG_VAR([OB_BUILD_ID], [build identification string shown by --version])
+AC_SUBST(OB_BUILD_ID)
 
 dnl Making releases:
 dnl RR_ is for obrender, OBT_ is for obt, keep major/minor in sync,
@@ -116,6 +131,25 @@ fi
 PKG_CHECK_MODULES([GLIB], [glib-2.0 >= 2.28.0])
 AC_SUBST(GLIB_CFLAGS)
 AC_SUBST(GLIB_LIBS)
+
+PKG_CHECK_MODULES([GIO], [gio-2.0 >= 2.66 gio-unix-2.0 >= 2.66])
+AC_SUBST(GIO_CFLAGS)
+AC_SUBST(GIO_LIBS)
+
+dnl GTK 3 provides all window-manager-owned user interface: decorations
+dnl (through libmetacity's GTK theme backend), menus, prompts, popups.
+PKG_CHECK_MODULES([GTK], [gtk+-3.0 >= 3.24 gdk-x11-3.0 >= 3.24])
+AC_SUBST(GTK_CFLAGS)
+AC_SUBST(GTK_LIBS)
+
+PKG_CHECK_MODULES([METACITY], [libmetacity >= 3.30])
+AC_SUBST(METACITY_CFLAGS)
+AC_SUBST(METACITY_LIBS)
+
+dnl XFixes: compositing-manager selection tracking.  Xext: DPMS.
+PKG_CHECK_MODULES([XFIXES], [xfixes >= 4.0 xext])
+AC_SUBST(XFIXES_CFLAGS)
+AC_SUBST(XFIXES_LIBS)
 
 PKG_CHECK_MODULES(PANGO, [pango >= 1.8.0 pangoxft >= 1.8.0])
 AC_SUBST(PANGO_CFLAGS)
@@ -245,6 +279,9 @@ AC_SUBST(EFENCE_LIBS)
 dnl Check for X11 extensions
 X11_EXT_XKB
 X11_EXT_XRANDR
+if test "$XRANDR" != "yes"; then
+  AC_MSG_ERROR([The XRandR extension is required (display configuration service).])
+fi
 X11_EXT_SHAPE
 X11_EXT_XINERAMA
 X11_EXT_SYNC
@@ -254,8 +291,6 @@ AC_CONFIG_FILES([
   Makefile
   m4/Makefile
   po/Makefile.in
-  obrender/obrender-3.5.pc
-  obt/obt-3.5.pc
   obrender/version.h
   obt/version.h
   version.h
@@ -270,6 +305,7 @@ AC_OUTPUT
 
 AC_MSG_RESULT
 AC_MSG_RESULT([Compiling with these options:
+               GTK 3 / libmetacity... yes (required)
                Startup Notification... $sn_found
                X Cursor Library... $xcursor_found
                Session Management... $SM
