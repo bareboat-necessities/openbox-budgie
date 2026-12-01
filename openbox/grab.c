@@ -169,12 +169,14 @@ void grab_startup(gboolean reconfig)
     mask_list[i++] = num | caps | scroll;
     g_assert(i == MASK_LIST_SIZE);
 
-    ic = obt_keyboard_context_new(obt_root(ob_screen), grab_window());
+    /* No input context: interactive actions only read keysyms, and text
+       input (menus, prompts) is done by GTK.  Creating one would open an
+       X input method for nothing. */
 }
 
 void grab_shutdown(gboolean reconfig)
 {
-    obt_keyboard_context_unref(ic);
+    if (ic) obt_keyboard_context_unref(ic);
     ic = NULL;
 
     if (reconfig) return;
