@@ -138,6 +138,10 @@ class BudgieServices(SessionTest):
         action = s.call(*SHELL, "GrabAccelerator",
                         V("(suu)", "<Super>0xb7", 0, 0), "(u)").unpack()[0]
         self.assertGreater(action, 0, "a raw keycode accelerator was refused")
+        # a keycode beyond the display's range is refused
+        action = s.call(*SHELL, "GrabAccelerator",
+                        V("(suu)", "<Super>0x100", 0, 0), "(u)").unpack()[0]
+        self.assertEqual(action, 0, "an impossible keycode was granted")
 
     def test_accelerators_released_when_client_leaves(self):
         s = self.s

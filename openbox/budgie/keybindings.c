@@ -197,6 +197,17 @@ static gboolean bind_key(const gchar *key, const gchar *xml,
         ob_debug("Shortcut %s for %s is not on this keyboard", key, source);
         return FALSE;
     }
+    {
+        /* a raw keycode must exist on this display */
+        int min_code, max_code;
+
+        XDisplayKeycodes(obt_display, &min_code, &max_code);
+        if ((int)code < min_code || (int)code > max_code) {
+            ob_debug("Shortcut %s for %s is not on this keyboard", key,
+                     source);
+            return FALSE;
+        }
+    }
     if (!keymerge_claim(km, key, owner, source, &displaced)) {
         g_message("Shortcut %s for %s is already used by %s", key, source,
                   keymerge_source(km, key));
