@@ -253,7 +253,7 @@ void sn_setup_spawn_environment(const gchar *program, const gchar *name,
     if (wmclass) sn_launcher_context_set_wmclass(sn_launcher, wmclass);
     if (desktop >= 0 && (unsigned) desktop < screen_num_desktops)
         sn_launcher_context_set_workspace(sn_launcher, (signed) desktop);
-    sn_launcher_context_initiate(sn_launcher, "openbox", program,
+    sn_launcher_context_initiate(sn_launcher, "openbox-budgie", program,
                                  event_time());
     id = sn_launcher_context_get_startup_id(sn_launcher);
 

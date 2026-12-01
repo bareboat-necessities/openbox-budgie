@@ -102,7 +102,7 @@ void session_startup(gint argc, gchar **argv)
 
     p = obt_paths_new();
     dir = g_build_filename(obt_paths_cache_home(p),
-                           "openbox", "sessions", NULL);
+                           OB_CONFIG_DIR_NAME, "sessions", NULL);
     obt_paths_unref(p), p = NULL;
 
     if (!obt_paths_mkdir_path(dir, 0700)) {

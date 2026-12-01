@@ -29,7 +29,10 @@
 
 extern RrInstance *ob_rr_inst;
 extern RrImageCache *ob_rr_icons;
-extern RrTheme    *ob_rr_theme;
+
+/*! The directory name used below $XDG_CONFIG_HOME and the XDG config dirs
+  (~/.config/openbox-budgie, /etc/xdg/openbox-budgie) */
+#define OB_CONFIG_DIR_NAME "openbox-budgie"
 
 extern GMainLoop *ob_main_loop;
 

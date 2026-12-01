@@ -41,6 +41,12 @@ struct _ObPrompt;
 
 typedef struct _ObClient      ObClient;
 
+typedef enum {
+    OB_CLIENT_TILE_NONE,
+    OB_CLIENT_TILE_LEFT,
+    OB_CLIENT_TILE_RIGHT
+} ObClientTile;
+
 /*! Possible window types */
 typedef enum
 {
@@ -316,6 +322,23 @@ struct _ObClient
 
     /*! A boolean used for algorithms which need to mark clients as visited */
     gboolean visited;
+
+    /*! The client draws its own decorations and shadow and told us how far
+      the shadow extends outside its visible window (_GTK_FRAME_EXTENTS) */
+    gboolean has_gtk_frame_extents;
+    Strut gtk_frame_extents;
+
+    /*! The theme variant the client requested (_GTK_THEME_VARIANT) */
+    gchar *gtk_theme_variant;
+
+    /*! Edge tiling state: the window fills the left or right half of its
+      monitor's work area */
+    ObClientTile tiled;
+    /*! Geometry to restore when untiling */
+    Rect pre_tile_area;
+
+    /*! A modal dialog attached to its parent (attach-modal-dialogs) */
+    gboolean attached;
 };
 
 extern GList      *client_list;
@@ -538,6 +561,17 @@ void client_shade(ObClient *self, gboolean shade);
 
 /*! Set a client window to have decorations or not */
 void client_set_undecorated(ObClient *self, gboolean undecorated);
+
+/*! Tile the client to the left or right half of its monitor, or untile it
+  (OB_CLIENT_TILE_NONE restores the previous geometry). */
+void client_tile(ObClient *self, ObClientTile tile);
+
+/*! Read _GTK_FRAME_EXTENTS from the client window */
+void client_update_gtk_frame_extents(ObClient *self);
+/*! Read _GTK_THEME_VARIANT from the client window */
+void client_update_gtk_theme_variant(ObClient *self);
+/*! Recompute whether the client is an attached modal dialog */
+void client_update_attached(ObClient *self);
 
 /*! Hilite the window to make the user notice it */
 void client_hilite(ObClient *self, gboolean hilite);

@@ -205,7 +205,7 @@ gboolean screen_annex(void)
                    NET_SUPPORTING_WM_CHECK, WINDOW, screen_support_win);
 
     /* set properties on the supporting window */
-    OBT_PROP_SETS(screen_support_win, NET_WM_NAME, "Openbox");
+    OBT_PROP_SETS(screen_support_win, NET_WM_NAME, OB_WM_NAME);
     OBT_PROP_SET32(screen_support_win, NET_SUPPORTING_WM_CHECK,
                    WINDOW, screen_support_win);
 
@@ -213,6 +213,8 @@ gboolean screen_annex(void)
 
     /* this is all the atoms after NET_SUPPORTED in the ObtPropAtoms enum */
     num_support = OBT_PROP_NUM_ATOMS - OBT_PROP_NET_SUPPORTED - 1;
+    /* root background atoms and our private frame property are not hints */
+    num_support -= 3;
     i = 0;
     supported = g_new(gulong, num_support);
     supported[i++] = OBT_PROP_ATOM(NET_SUPPORTING_WM_CHECK);
@@ -308,6 +310,9 @@ gboolean screen_annex(void)
     supported[i++] = OBT_PROP_ATOM(OB_APP_GROUP_NAME);
     supported[i++] = OBT_PROP_ATOM(OB_APP_GROUP_CLASS);
     supported[i++] = OBT_PROP_ATOM(OB_APP_TYPE);
+    supported[i++] = OBT_PROP_ATOM(GTK_FRAME_EXTENTS);
+    supported[i++] = OBT_PROP_ATOM(GTK_THEME_VARIANT);
+    supported[i++] = OBT_PROP_ATOM(GTK_SHOW_WINDOW_MENU);
     g_assert(i == num_support);
 
     OBT_PROP_SETA32(obt_root(ob_screen),
@@ -326,7 +331,6 @@ static void desktop_popup_new()
         desktop_popup = g_new(ObPagerPopup*, screen_num_monitors);
         for (i = 0; i < screen_num_monitors; i++) {
             desktop_popup[i] = pager_popup_new();
-            desktop_popup[i]->popup->a_text->texture[0].data.text.font = ob_rr_theme->menu_title_font;
             pager_popup_height(desktop_popup[i], POPUP_HEIGHT);
 
             /* update the pager popup's width */
@@ -957,11 +961,6 @@ void screen_show_desktop_popup(guint d, gboolean perm)
         a = screen_physical_area_monitor(i);
         pager_popup_position(desktop_popup[i], CenterGravity,
                              a->x + a->width / 2, a->y + a->height / 2);
-        pager_popup_icon_size_multiplier(desktop_popup[i],
-                                         (screen_desktop_layout.columns /
-                                          screen_desktop_layout.rows) / 2,
-                                         (screen_desktop_layout.rows/
-                                          screen_desktop_layout.columns) / 2);
         pager_popup_max_width(desktop_popup[i],
                               MAX(a->width/3, POPUP_WIDTH));
         pager_popup_show(desktop_popup[i], screen_desktop_names[d], d);

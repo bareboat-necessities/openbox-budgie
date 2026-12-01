@@ -21,7 +21,9 @@
 #define __frame_h
 
 #include "geom.h"
-#include "obrender/render.h"
+#include "decor.h"
+
+#include <X11/Xlib.h>
 
 typedef struct _ObFrame ObFrame;
 
@@ -79,115 +81,66 @@ typedef enum {
     OB_FRAME_DECOR_CLOSE       = 1 << 9  /*!< Display a close button */
 } ObFrameDecorations;
 
+/*! The decoration windows of a frame.  They tile the area around the client
+  and carry the GTK-rendered decoration as their background pixmap. */
+typedef enum {
+    OB_FRAME_STRIP_TOP,
+    OB_FRAME_STRIP_BOTTOM,
+    OB_FRAME_STRIP_LEFT,
+    OB_FRAME_STRIP_RIGHT,
+    OB_FRAME_NUM_STRIPS
+} ObFrameStrip;
+
 struct _ObFrame
 {
     struct _ObClient *client;
 
+    /*! The X frame window.  It covers area plus the invisible borders. */
     Window    window;
 
-    Strut     size;    /* the size of the frame */
+    /*! The visible decoration extents around the client.  These are what is
+      reported in _NET_FRAME_EXTENTS (clamped to >= 0) and what placement,
+      maximization and edge resistance use.  For clients drawing their own
+      decorations with _GTK_FRAME_EXTENTS these are negative: the visible
+      window is smaller than the client window. */
+    Strut     size;
     Strut     oldsize; /* the size of the frame last told to the client */
-    Rect      area;
+    /*! The transparent margin of the frame window outside area (shadows and
+      invisible resize borders, or a CSD client's own shadow). */
+    Strut     invisible;
+    Rect      area;    /*!< the visible frame rectangle, root coordinates */
     gboolean  visible;
 
     guint     functions;
     guint     decorations;
 
-    Window    title;
-    Window    label;
-    Window    max;
-    Window    close;
-    Window    desk;
-    Window    shade;
-    Window    icon;
-    Window    iconify;
-    Window    handle;
-    Window    lgrip;
-    Window    rgrip;
-
-    /* These are borders of the frame and its elements */
-    Window    titleleft;
-    Window    titletop;
-    Window    titletopleft;
-    Window    titletopright;
-    Window    titleright;
-    Window    titlebottom;
-    Window    left;
-    Window    right;
-    Window    handleleft;
-    Window    handletop;
-    Window    handleright;
-    Window    handlebottom;
-    Window    lgriptop;
-    Window    lgripleft;
-    Window    lgripbottom;
-    Window    rgriptop;
-    Window    rgripright;
-    Window    rgripbottom;
-    Window    innerleft;    /*!< For drawing the inner client border */
-    Window    innertop;     /*!< For drawing the inner client border */
-    Window    innerright;   /*!< For drawing the inner client border */
-    Window    innerbottom;  /*!< For drawing the inner client border */
-    Window    innerblb;
-    Window    innerbll;
-    Window    innerbrb;
-    Window    innerbrr;
-    Window    backback;     /*!< A colored window shown while resizing */
-    Window    backfront;    /*!< An undrawn-in window, to prevent flashing on
-                                 unmap */
-
-    /* These are resize handles inside the titlebar */
-    Window    topresize;
-    Window    tltresize;
-    Window    tllresize;
-    Window    trtresize;
-    Window    trrresize;
+    Window    strip[OB_FRAME_NUM_STRIPS];
+    Pixmap    strip_pixmap[OB_FRAME_NUM_STRIPS];
+    Rect      strip_area[OB_FRAME_NUM_STRIPS]; /*!< frame-window coords */
+    Cursor    strip_cursor[OB_FRAME_NUM_STRIPS];
 
     Colormap  colormap;
 
-    gint      icon_on;    /* if the window icon button is on */
-    gint      label_on;   /* if the window title is on */
-    gint      iconify_on; /* if the window iconify button is on */
-    gint      desk_on;    /* if the window all-desktops button is on */
-    gint      shade_on;   /* if the window shade button is on */
-    gint      max_on;     /* if the window maximize button is on */
-    gint      close_on;   /* if the window close button is on */
+    /*! TRUE when the frame draws server-side decorations */
+    gboolean  decorated;
+    /*! The decoration state and geometry for the current client size */
+    ObDecorState    dstate;
+    ObDecorGeometry geom;
+    guint           geom_generation;
 
-    gint      width;         /* width of the titlebar and handle */
-    gint      label_width;   /* width of the label in the titlebar */
-    gint      icon_x;        /* x-position of the window icon button */
-    gint      label_x;       /* x-position of the window title */
-    gint      iconify_x;     /* x-position of the window iconify button */
-    gint      desk_x;        /* x-position of the window all-desktops button */
-    gint      shade_x;       /* x-position of the window shade button */
-    gint      max_x;         /* x-position of the window maximize button */
-    gint      close_x;       /* x-position of the window close button */
-    gint      bwidth;        /* border width */
-    gint      cbwidth_l;     /* client border width */
-    gint      cbwidth_t;     /* client border width */
-    gint      cbwidth_r;     /* client border width */
-    gint      cbwidth_b;     /* client border width */
     gboolean  max_horz;      /* when maxed some decorations are hidden */
     gboolean  max_vert;      /* when maxed some decorations are hidden */
     gboolean  shaded;        /* decorations adjust when shaded */
 
-    /* the leftmost and rightmost elements in the titlebar */
-    ObFrameContext leftmost;
-    ObFrameContext rightmost;
-
-    gboolean  max_press;
-    gboolean  close_press;
-    gboolean  desk_press;
-    gboolean  shade_press;
-    gboolean  iconify_press;
-    gboolean  max_hover;
-    gboolean  close_hover;
-    gboolean  desk_hover;
-    gboolean  shade_hover;
-    gboolean  iconify_hover;
+    /*! The titlebar button under the pointer and the one being pressed
+      (OB_FRAME_CONTEXT_NONE if none) */
+    ObFrameContext hover;
+    ObFrameContext press;
 
     gboolean  focused;
     gboolean  need_render;
+    /*! last value of _OB_BUDGIE_FRAME_SHADOW set on the frame window */
+    gint      shadow_prop;
 
     gboolean  flashing;
     gboolean  flash_on;
@@ -202,6 +155,13 @@ struct _ObFrame
     guint  iconify_animation_timer;
     gint64 iconify_animation_end;
 };
+
+void frame_startup(gboolean reconfig);
+void frame_shutdown(gboolean reconfig);
+
+/*! The visual and depth used for all frames (32-bit ARGB when available) */
+Visual *frame_visual(void);
+gint frame_depth(void);
 
 ObFrame *frame_new(struct _ObClient *c);
 void frame_free(ObFrame *self);
@@ -220,6 +180,22 @@ void frame_adjust_state(ObFrame *self);
 void frame_adjust_focus(ObFrame *self, gboolean hilite);
 void frame_adjust_title(ObFrame *self);
 void frame_adjust_icon(ObFrame *self);
+/*! Re-measure and redraw after global decoration settings changed */
+void frame_adjust_decor_settings(ObFrame *self);
+
+/*! Pointer feedback for titlebar buttons.  @con is the context under the
+  pointer (any context; non-button contexts clear the hover). */
+void frame_set_hover(ObFrame *self, ObFrameContext con);
+/*! Set or clear the pressed titlebar button */
+void frame_set_press(ObFrame *self, ObFrameContext con);
+/*! Update the cursor shown over a decoration window for a context */
+void frame_update_cursor(ObFrame *self, Window win, ObFrameContext con);
+
+/*! Is the window one of the frame's decoration windows */
+gboolean frame_is_decoration_window(ObFrame *self, Window win);
+
+/*! The frame extents to report to clients (never negative) */
+void frame_get_extents(ObFrame *self, gulong vals[4]);
 void frame_grab_client(ObFrame *self);
 void frame_release_client(ObFrame *self);
 
@@ -235,8 +211,12 @@ ObFrameContext frame_context_from_string(const gchar *name);
 */
 gboolean frame_next_context_from_string(gchar *names, ObFrameContext *cx);
 
+/*! Classify a pointer position.  @x, @y are relative to @win. */
 ObFrameContext frame_context(struct _ObClient *self, Window win,
                              gint x, gint y);
+
+/*! Map a decoration hit to a frame context */
+ObFrameContext frame_context_from_decor_hit(ObDecorHit hit);
 
 /*! Applies gravity to the client's position to find where the frame should
   be positioned.

@@ -18,7 +18,6 @@
 */
 
 #include "grab.h"
-#include "framerender.h"
 #include "screen.h"
 #include "client.h"
 #include "focus.h"
@@ -26,6 +25,10 @@
 #include "openbox.h"
 #include "resist.h"
 #include "popup.h"
+#include "compositor.h"
+#include "budgie/budgie.h"
+
+#include <gtk/gtk.h>
 #include "moveresize.h"
 #include "config.h"
 #include "event.h"
@@ -71,6 +74,14 @@ static guint sync_timer = 0;
 
 static ObPopup *popup = NULL;
 
+/* edge tiling */
+typedef enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_MAXIMIZE } SnapTarget;
+static SnapTarget snap_target = SNAP_NONE;
+static gboolean keyboard_move = FALSE;
+static GtkWidget *tile_preview = NULL;
+static void snap_update(gint x_root, gint y_root);
+static void snap_preview_hide(void);
+
 static void do_move(gboolean keyboard, gint keydist);
 static void do_resize(void);
 static void do_edge_warp(gint x, gint y);
@@ -90,7 +101,7 @@ static void client_dest(ObClient *client, gpointer data)
 void moveresize_startup(gboolean reconfig)
 {
     popup = popup_new();
-    popup_set_text_align(popup, RR_JUSTIFY_CENTER);
+    popup_set_text_align(popup, OB_POPUP_ALIGN_CENTER);
 
     if (!reconfig)
         client_add_destroy_notify(client_dest, NULL);
@@ -106,6 +117,8 @@ void moveresize_shutdown(gboolean reconfig)
 
     popup_free(popup);
     popup = NULL;
+    if (tile_preview) gtk_widget_destroy(tile_preview);
+    tile_preview = NULL;
 }
 
 static void popup_coords(ObClient *c, const gchar *format, gint a, gint b)
@@ -117,7 +130,7 @@ static void popup_coords(ObClient *c, const gchar *format, gint a, gint b)
         popup_position(popup, SouthGravity,
                        c->frame->area.x
                      + c->frame->area.width/2,
-                       c->frame->area.y - ob_rr_theme->fbwidth);
+                       c->frame->area.y);
     else if (config_resize_popup_pos == OB_RESIZE_POS_CENTER)
         popup_position(popup, CenterGravity,
                        c->frame->area.x + c->frame->area.width / 2,
@@ -233,6 +246,24 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, guint32 cnr)
 
     frame_end_iconify_animation(c->frame);
 
+    keyboard_move = (cnr == OBT_PROP_ATOM(NET_WM_MOVERESIZE_MOVE_KEYBOARD));
+    snap_target = SNAP_NONE;
+    if (mv && !keyboard_move && c->tiled != OB_CLIENT_TILE_NONE) {
+        /* dragging a tiled window restores its size; keep the pointer at
+           the same relative position along the titlebar */
+        gint oldw = c->frame->area.width;
+        gint relx = x - c->frame->area.x;
+        gint neww;
+
+        c->tiled = OB_CLIENT_TILE_NONE;
+        client_configure(c, c->area.x, c->area.y,
+                         c->pre_tile_area.width, c->pre_tile_area.height,
+                         TRUE, TRUE, FALSE);
+        neww = c->frame->area.width;
+        if (oldw > 0)
+            client_move(c, c->area.x + relx - relx * neww / oldw, c->area.y);
+    }
+
     moving = mv;
     moveresize_client = c;
     start_cx = c->area.x;
@@ -340,6 +371,16 @@ void moveresize_end(gboolean cancel)
                      (cancel ? start_cw : cur_w),
                      (cancel ? start_ch : cur_h),
                      TRUE, TRUE, FALSE);
+
+    snap_preview_hide();
+    if (!cancel && moving && snap_target != SNAP_NONE) {
+        if (snap_target == SNAP_MAXIMIZE)
+            client_maximize(moveresize_client, TRUE, 0);
+        else
+            client_tile(moveresize_client, snap_target == SNAP_LEFT ?
+                        OB_CLIENT_TILE_LEFT : OB_CLIENT_TILE_RIGHT);
+    }
+    snap_target = SNAP_NONE;
 
     /* restore the client's maximized state. do this after putting the window
        back in its original spot to minimize visible flicker */
@@ -968,6 +1009,7 @@ gboolean moveresize_event(XEvent *e)
             do_move(FALSE, 0);
             XSync(obt_display, FALSE);
             do_edge_warp(e->xmotion.x_root, e->xmotion.y_root);
+            snap_update(e->xmotion.x_root, e->xmotion.y_root);
         } else {
             gint dw, dh;
             ObDirection dir;
@@ -1115,4 +1157,110 @@ gboolean moveresize_event(XEvent *e)
         event_update_user_time();
 
     return used;
+}
+
+
+/* ---------------------------------------------------------------------- */
+/* edge tiling: drop a window on the left/right monitor edge to tile it, on
+   the top edge to maximize it.  Enabled by org.gnome.mutter edge-tiling in
+   Budgie mode, or <resize><edgeTiling> in rc.xml. */
+
+static void snap_preview_show(const Rect *r)
+{
+    GdkScreen *screen = gdk_screen_get_default();
+    gboolean composited = compositor_active();
+
+    if (!tile_preview) {
+        GtkCssProvider *css = gtk_css_provider_new();
+        GtkStyleContext *ctx;
+        GdkVisual *v;
+
+        tile_preview = gtk_window_new(GTK_WINDOW_POPUP);
+        gtk_window_set_type_hint(GTK_WINDOW(tile_preview),
+                                 GDK_WINDOW_TYPE_HINT_DND);
+        gtk_window_set_accept_focus(GTK_WINDOW(tile_preview), FALSE);
+        v = gdk_screen_get_rgba_visual(screen);
+        if (v) gtk_widget_set_visual(tile_preview, v);
+        gtk_css_provider_load_from_data(css,
+            ".openbox-budgie-tile-preview {"
+            "  background-color: alpha(@theme_selected_bg_color, 0.3);"
+            "  border: 2px solid @theme_selected_bg_color;"
+            "}", -1, NULL);
+        ctx = gtk_widget_get_style_context(tile_preview);
+        gtk_style_context_add_class(ctx, "openbox-budgie-tile-preview");
+        gtk_style_context_add_provider(ctx, GTK_STYLE_PROVIDER(css),
+                                       GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(css);
+        gtk_widget_realize(tile_preview);
+        /* the preview never takes input */
+        {
+            cairo_region_t *empty = cairo_region_create();
+            gtk_widget_input_shape_combine_region(tile_preview, empty);
+            cairo_region_destroy(empty);
+        }
+    }
+
+    gtk_window_move(GTK_WINDOW(tile_preview), r->x, r->y);
+    gtk_window_resize(GTK_WINDOW(tile_preview), r->width, r->height);
+    if (!composited) {
+        /* without translucency, only show an outline */
+        cairo_rectangle_int_t outer = { 0, 0, r->width, r->height };
+        cairo_rectangle_int_t inner = { 4, 4, MAX(0, r->width - 8),
+                                        MAX(0, r->height - 8) };
+        cairo_region_t *reg = cairo_region_create_rectangle(&outer);
+        cairo_region_subtract_rectangle(reg, &inner);
+        gtk_widget_shape_combine_region(tile_preview, reg);
+        cairo_region_destroy(reg);
+    } else
+        gtk_widget_shape_combine_region(tile_preview, NULL);
+    gtk_widget_show(tile_preview);
+}
+
+static void snap_preview_hide(void)
+{
+    if (tile_preview) gtk_widget_hide(tile_preview);
+}
+
+static void snap_update(gint x_root, gint y_root)
+{
+    const Rect *m;
+    Rect *a, r;
+    SnapTarget t = SNAP_NONE;
+    guint mon;
+    ObClient *c = moveresize_client;
+
+    if (!budgie_edge_tiling() || keyboard_move || !c ||
+        !(c->functions & OB_CLIENT_FUNC_RESIZE))
+    {
+        if (snap_target != SNAP_NONE) snap_preview_hide();
+        snap_target = SNAP_NONE;
+        return;
+    }
+
+    mon = screen_monitor_pointer();
+    m = screen_physical_area_monitor(mon);
+    if (x_root <= m->x + 1)
+        t = SNAP_LEFT;
+    else if (x_root >= m->x + m->width - 2)
+        t = SNAP_RIGHT;
+    else if (y_root <= m->y + 1 && (c->functions & OB_CLIENT_FUNC_MAXIMIZE))
+        t = SNAP_MAXIMIZE;
+
+    if (t == snap_target) return;
+    snap_target = t;
+    if (t == SNAP_NONE) {
+        snap_preview_hide();
+        return;
+    }
+
+    a = screen_area(c->desktop, mon, NULL);
+    r = *a;
+    if (t == SNAP_LEFT)
+        r.width = a->width / 2;
+    else if (t == SNAP_RIGHT) {
+        r.width = a->width / 2;
+        r.x = a->x + a->width - r.width;
+    }
+    g_slice_free(Rect, a);
+    snap_preview_show(&r);
 }

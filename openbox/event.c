@@ -30,6 +30,8 @@
 #include "grab.h"
 #include "menu.h"
 #include "prompt.h"
+#include "compositor.h"
+#include "budgie/budgie.h"
 #include "menuframe.h"
 #include "keyboard.h"
 #include "mouse.h"
@@ -82,9 +84,6 @@ typedef struct
 
 static void event_process(const XEvent *e, gpointer data);
 static void event_handle_root(XEvent *e);
-static gboolean event_handle_menu_input(XEvent *e);
-static void event_handle_menu(ObMenuFrame *frame, XEvent *e);
-static gboolean event_handle_prompt(ObPrompt *p, XEvent *e);
 static void event_handle_dock(ObDock *s, XEvent *e);
 static void event_handle_dockapp(ObDockApp *app, XEvent *e);
 static void event_handle_client(ObClient *c, XEvent *e);
@@ -462,8 +461,6 @@ static void event_process(const XEvent *ec, gpointer data)
     ObDock *dock = NULL;
     ObDockApp *dockapp = NULL;
     ObWindow *obwin = NULL;
-    ObMenuFrame *menu = NULL;
-    ObPrompt *prompt = NULL;
     gboolean used;
 
     /* make a copy we can mangle */
@@ -480,17 +477,9 @@ static void event_process(const XEvent *ec, gpointer data)
             break;
         case OB_WINDOW_CLASS_CLIENT:
             client = WINDOW_AS_CLIENT(obwin);
-            /* events on clients can be events on prompt windows too */
-            prompt = client->prompt;
-            break;
-        case OB_WINDOW_CLASS_MENUFRAME:
-            menu = WINDOW_AS_MENUFRAME(obwin);
             break;
         case OB_WINDOW_CLASS_INTERNAL:
             /* we don't do anything with events directly on these windows */
-            break;
-        case OB_WINDOW_CLASS_PROMPT:
-            prompt = WINDOW_AS_PROMPT(obwin);
             break;
         }
     }
@@ -634,8 +623,6 @@ static void event_process(const XEvent *ec, gpointer data)
         event_handle_dockapp(dockapp, e);
     else if (dock)
         event_handle_dock(dock, e);
-    else if (menu)
-        event_handle_menu(menu, e);
     else if (window == obt_root(ob_screen))
         event_handle_root(e);
     else if (e->type == MapRequest)
@@ -663,10 +650,7 @@ static void event_process(const XEvent *ec, gpointer data)
             gulong vals[4];
 
             /* set the frame extents on the window */
-            vals[0] = c->frame->size.left;
-            vals[1] = c->frame->size.right;
-            vals[2] = c->frame->size.top;
-            vals[3] = c->frame->size.bottom;
+            frame_get_extents(c->frame, vals);
             OBT_PROP_SETA32(e->xclient.window, NET_FRAME_EXTENTS,
                             CARDINAL, vals, 4);
 
@@ -723,9 +707,7 @@ static void event_process(const XEvent *ec, gpointer data)
             /* ...then process the event, otherwise ignore it */
         {
             used = event_handle_user_input(client, e);
-
-            if (prompt && !used)
-                used = event_handle_prompt(prompt, e);
+            (void)used;
 
             if (e->type == ButtonPress)
                 pressed = e->xbutton.button;
@@ -741,9 +723,7 @@ static void event_process(const XEvent *ec, gpointer data)
         event_sourcetime = event_curtime;
 
         used = event_handle_user_input(client, e);
-
-        if (prompt && !used)
-            used = event_handle_prompt(prompt, e);
+        (void)used;
     }
 
     /* show any debug prompts that are queued */
@@ -819,7 +799,10 @@ static void event_handle_root(XEvent *e)
         screen_resize();
         break;
     default:
-        ;
+        /* XFixes selection events (compositing manager) and XRandR output
+           events (display configuration service) */
+        if (!compositor_handle_event(e))
+            budgie_handle_xevent(e);
     }
 }
 
@@ -902,41 +885,6 @@ void event_leave_client(ObClient *client)
     }
 }
 
-static gboolean *context_to_button(ObFrame *f, ObFrameContext con, gboolean press)
-{
-    if (press) {
-        switch (con) {
-        case OB_FRAME_CONTEXT_MAXIMIZE:
-            return &f->max_press;
-        case OB_FRAME_CONTEXT_CLOSE:
-            return &f->close_press;
-        case OB_FRAME_CONTEXT_ICONIFY:
-            return &f->iconify_press;
-        case OB_FRAME_CONTEXT_ALLDESKTOPS:
-            return &f->desk_press;
-        case OB_FRAME_CONTEXT_SHADE:
-            return &f->shade_press;
-        default:
-            return NULL;
-        }
-    } else {
-        switch (con) {
-        case OB_FRAME_CONTEXT_MAXIMIZE:
-            return &f->max_hover;
-        case OB_FRAME_CONTEXT_CLOSE:
-            return &f->close_hover;
-        case OB_FRAME_CONTEXT_ICONIFY:
-            return &f->iconify_hover;
-        case OB_FRAME_CONTEXT_ALLDESKTOPS:
-            return &f->desk_hover;
-        case OB_FRAME_CONTEXT_SHADE:
-            return &f->shade_hover;
-        default:
-            return NULL;
-        }
-    }
-}
-
 static gboolean more_client_message_event(Window window, Atom msgtype)
 {
     ObtXQueueWindowMessage wm;
@@ -981,10 +929,9 @@ static void event_handle_client(ObClient *client, XEvent *e)
 {
     Atom msgtype;
     ObFrameContext con;
-    gboolean *but;
     static gint px = -1, py = -1;
     static guint pb = 0;
-    static ObFrameContext pcon = OB_FRAME_CONTEXT_NONE;
+    static Window pwin = None;
 
     switch (e->type) {
     case ButtonPress:
@@ -993,11 +940,9 @@ static void event_handle_client(ObClient *client, XEvent *e)
             pb = e->xbutton.button;
             px = e->xbutton.x;
             py = e->xbutton.y;
-
-            pcon = frame_context(client, e->xbutton.window, px, py);
-            pcon = mouse_button_frame_context(pcon, e->xbutton.button,
-                                              e->xbutton.state);
+            pwin = e->xbutton.window;
         }
+        /* fall through */
     case ButtonRelease:
         /* Wheel buttons don't draw because they are an instant click, so it
            is a waste of resources to go drawing it.
@@ -1009,7 +954,8 @@ static void event_handle_client(ObClient *client, XEvent *e)
             !grab_on_keyboard())
         {
             /* use where the press occured */
-            con = frame_context(client, e->xbutton.window, px, py);
+            con = frame_context(client, pwin != None ? pwin : e->xbutton.window,
+                                px, py);
             con = mouse_button_frame_context(con, e->xbutton.button,
                                              e->xbutton.state);
 
@@ -1017,70 +963,42 @@ static void event_handle_client(ObClient *client, XEvent *e)
                release because they are Replayed to the client */
             if ((e->type == ButtonRelease || CLIENT_CONTEXT(con, client)) &&
                 e->xbutton.button == pb)
-                pb = 0, px = py = -1, pcon = OB_FRAME_CONTEXT_NONE;
+                pb = 0, px = py = -1, pwin = None;
 
-            but = context_to_button(client->frame, con, TRUE);
-            if (but) {
-                *but = (e->type == ButtonPress);
-                frame_adjust_state(client->frame);
+            if (e->type == ButtonPress)
+                frame_set_press(client->frame, con);
+            else {
+                frame_set_press(client->frame, OB_FRAME_CONTEXT_NONE);
+                /* where the pointer is now */
+                frame_set_hover(client->frame,
+                                frame_context(client, e->xbutton.window,
+                                              e->xbutton.x, e->xbutton.y));
             }
         }
         break;
     case MotionNotify:
-        /* when there is a grab on the pointer, we won't get enter/leave
-           notifies, but we still get motion events */
-        if (grab_on_pointer()) break;
-
+        if (!frame_is_decoration_window(client->frame, e->xmotion.window))
+            break;
         con = frame_context(client, e->xmotion.window,
                             e->xmotion.x, e->xmotion.y);
-        switch (con) {
-        case OB_FRAME_CONTEXT_TITLEBAR:
-        case OB_FRAME_CONTEXT_TLCORNER:
-        case OB_FRAME_CONTEXT_TRCORNER:
-            /* we've left the button area inside the titlebar */
-            if (client->frame->max_hover || client->frame->desk_hover ||
-                client->frame->shade_hover || client->frame->iconify_hover ||
-                client->frame->close_hover)
-            {
-                client->frame->max_hover =
-                    client->frame->desk_hover =
-                    client->frame->shade_hover =
-                    client->frame->iconify_hover =
-                    client->frame->close_hover = FALSE;
-                frame_adjust_state(client->frame);
-            }
-            break;
-        default:
-            but = context_to_button(client->frame, con, FALSE);
-            if (but && !*but && !pb) {
-                *but = TRUE;
-                frame_adjust_state(client->frame);
-            }
-            break;
-        }
+        /* show what a press here would do */
+        if (!grab_on_pointer() || client->frame->press != OB_FRAME_CONTEXT_NONE)
+            frame_set_hover(client->frame, con);
+        if (!grab_on_pointer())
+            frame_update_cursor(client->frame, e->xmotion.window, con);
         break;
     case LeaveNotify:
         con = frame_context(client, e->xcrossing.window,
                             e->xcrossing.x, e->xcrossing.y);
-        switch (con) {
-        case OB_FRAME_CONTEXT_TITLEBAR:
-        case OB_FRAME_CONTEXT_TLCORNER:
-        case OB_FRAME_CONTEXT_TRCORNER:
-            /* we've left the button area inside the titlebar */
-            client->frame->max_hover =
-                client->frame->desk_hover =
-                client->frame->shade_hover =
-                client->frame->iconify_hover =
-                client->frame->close_hover = FALSE;
-            if (e->xcrossing.mode == NotifyGrab) {
-                client->frame->max_press =
-                    client->frame->desk_press =
-                    client->frame->shade_press =
-                    client->frame->iconify_press =
-                    client->frame->close_press = FALSE;
-            }
-            break;
-        case OB_FRAME_CONTEXT_FRAME:
+        if (e->xcrossing.window != client->frame->window ||
+            e->xcrossing.detail != NotifyInferior)
+        {
+            /* the pointer left the decorations */
+            frame_set_hover(client->frame, OB_FRAME_CONTEXT_NONE);
+            if (e->xcrossing.mode == NotifyGrab)
+                frame_set_press(client->frame, OB_FRAME_CONTEXT_NONE);
+        }
+        if (e->xcrossing.window == client->frame->window) {
             /* When the mouse leaves an animating window, don't use the
                corresponding enter events. Pretend like the animating window
                doesn't even exist..! */
@@ -1105,71 +1023,51 @@ static void event_handle_client(ObClient *client, XEvent *e)
                 if (config_unfocus_leave)
                     event_leave_client(client);
             }
-            break;
-        default:
-            but = context_to_button(client->frame, con, FALSE);
-            if (but) {
-                *but = FALSE;
-                if (e->xcrossing.mode == NotifyGrab) {
-                    but = context_to_button(client->frame, con, TRUE);
-                    *but = FALSE;
-                }
-                frame_adjust_state(client->frame);
-            }
-            break;
         }
         break;
     case EnterNotify:
     {
-        con = frame_context(client, e->xcrossing.window,
-                            e->xcrossing.x, e->xcrossing.y);
-        switch (con) {
-        case OB_FRAME_CONTEXT_FRAME:
-            if (grab_on_keyboard())
-                break;
-            if (e->xcrossing.mode == NotifyGrab ||
-                (e->xcrossing.mode == NotifyUngrab &&
-                 /* ungrab enters are used when _under_ mouse is being used */
-                 !(config_focus_follow && config_focus_under_mouse)) ||
-                /*ignore enters when we're already in the window */
-                e->xcrossing.detail == NotifyInferior)
-            {
-                ob_debug_type(OB_DEBUG_FOCUS,
-                              "%sNotify mode %d detail %d serial %lu on %lx "
-                              "IGNORED",
-                              (e->type == EnterNotify ? "Enter" : "Leave"),
-                              e->xcrossing.mode,
-                              e->xcrossing.detail,
-                              e->xcrossing.serial,
-                              client?client->window:0);
-            }
-            else {
-                ob_debug_type(OB_DEBUG_FOCUS,
-                              "%sNotify mode %d detail %d serial %lu on %lx, "
-                              "focusing window",
-                              (e->type == EnterNotify ? "Enter" : "Leave"),
-                              e->xcrossing.mode,
-                              e->xcrossing.detail,
-                              e->xcrossing.serial,
-                              (client?client->window:0));
-                if (config_focus_follow) {
-                    if (config_focus_delay && unfocus_delay_timeout_id)
-                        g_source_remove(unfocus_delay_timeout_id);
-                    event_enter_client(client);
-                }
-            }
+        if (e->xcrossing.window != client->frame->window) {
+            /* entering a decoration window */
+            con = frame_context(client, e->xcrossing.window,
+                                e->xcrossing.x, e->xcrossing.y);
+            frame_set_hover(client->frame, con);
+            frame_update_cursor(client->frame, e->xcrossing.window, con);
             break;
-        default:
-            but = context_to_button(client->frame, con, FALSE);
-            if (but) {
-                *but = TRUE;
-                if (e->xcrossing.mode == NotifyUngrab) {
-                    but = context_to_button(client->frame, con, TRUE);
-                    *but = (con == pcon);
-                }
-                frame_adjust_state(client->frame);
-            }
+        }
+
+        if (grab_on_keyboard())
             break;
+        if (e->xcrossing.mode == NotifyGrab ||
+            (e->xcrossing.mode == NotifyUngrab &&
+             /* ungrab enters are used when _under_ mouse is being used */
+             !(config_focus_follow && config_focus_under_mouse)) ||
+            /*ignore enters when we're already in the window */
+            e->xcrossing.detail == NotifyInferior)
+        {
+            ob_debug_type(OB_DEBUG_FOCUS,
+                          "%sNotify mode %d detail %d serial %lu on %lx "
+                          "IGNORED",
+                          (e->type == EnterNotify ? "Enter" : "Leave"),
+                          e->xcrossing.mode,
+                          e->xcrossing.detail,
+                          e->xcrossing.serial,
+                          client?client->window:0);
+        }
+        else {
+            ob_debug_type(OB_DEBUG_FOCUS,
+                          "%sNotify mode %d detail %d serial %lu on %lx, "
+                          "focusing window",
+                          (e->type == EnterNotify ? "Enter" : "Leave"),
+                          e->xcrossing.mode,
+                          e->xcrossing.detail,
+                          e->xcrossing.serial,
+                          (client?client->window:0));
+            if (config_focus_follow) {
+                if (config_focus_delay && unfocus_delay_timeout_id)
+                    g_source_remove(unfocus_delay_timeout_id);
+                event_enter_client(client);
+            }
         }
         break;
     }
@@ -1483,6 +1381,15 @@ static void event_handle_client(ObClient *client, XEvent *e)
                So we are left just assuming all activations are from the user.
             */
             client_activate(client, FALSE, FALSE, TRUE, TRUE, TRUE);
+        } else if (msgtype == OBT_PROP_ATOM(GTK_SHOW_WINDOW_MENU)) {
+            /* GTK CSD titlebars ask for the window menu on right click:
+               data.l[0] = device id, l[1] = x_root, l[2] = y_root */
+            ob_debug("_GTK_SHOW_WINDOW_MENU for 0x%lx at %ld,%ld",
+                     client->window, e->xclient.data.l[1],
+                     e->xclient.data.l[2]);
+            budgie_show_window_menu(client, e->xclient.data.l[1],
+                                    e->xclient.data.l[2], 3,
+                                    event_time());
         } else if (msgtype == OBT_PROP_ATOM(NET_WM_MOVERESIZE)) {
             ob_debug("net_wm_moveresize for 0x%lx direction %d",
                      client->window, e->xclient.data.l[2]);
@@ -1711,6 +1618,12 @@ static void event_handle_client(ObClient *client, XEvent *e)
         else if (msgtype == OBT_PROP_ATOM(NET_WM_WINDOW_OPACITY)) {
             client_update_opacity(client);
         }
+        else if (msgtype == OBT_PROP_ATOM(GTK_FRAME_EXTENTS)) {
+            client_update_gtk_frame_extents(client);
+        }
+        else if (msgtype == OBT_PROP_ATOM(GTK_THEME_VARIANT)) {
+            client_update_gtk_theme_variant(client);
+        }
 #ifdef SYNC
         else if (msgtype == OBT_PROP_ATOM(NET_WM_SYNC_REQUEST_COUNTER)) {
             /* if they are resizing right now this would cause weird behaviour.
@@ -1793,301 +1706,11 @@ static void event_handle_dockapp(ObDockApp *app, XEvent *e)
     }
 }
 
-static ObMenuFrame* find_active_menu(void)
-{
-    GList *it;
-    ObMenuFrame *ret = NULL;
-
-    for (it = menu_frame_visible; it; it = g_list_next(it)) {
-        ret = it->data;
-        if (ret->selected)
-            break;
-        ret = NULL;
-    }
-    return ret;
-}
-
-static ObMenuFrame* find_active_or_last_menu(void)
-{
-    ObMenuFrame *ret = NULL;
-
-    ret = find_active_menu();
-    if (!ret && menu_frame_visible)
-        ret = menu_frame_visible->data;
-    return ret;
-}
-
-static gboolean event_handle_prompt(ObPrompt *p, XEvent *e)
-{
-    switch (e->type) {
-    case ButtonPress:
-    case ButtonRelease:
-    case MotionNotify:
-        return prompt_mouse_event(p, e);
-        break;
-    case KeyPress:
-        return prompt_key_event(p, e);
-        break;
-    }
-    return FALSE;
-}
-
-static gboolean event_handle_menu_input(XEvent *ev)
-{
-    gboolean ret = FALSE;
-
-    if (ev->type == ButtonRelease || ev->type == ButtonPress) {
-        ObMenuEntryFrame *e;
-
-        if ((ev->xbutton.button < 4 || ev->xbutton.button > 5) &&
-            ((ev->type == ButtonRelease && menu_hide_delay_reached()) ||
-             ev->type == ButtonPress))
-        {
-            if ((e = menu_entry_frame_under(ev->xbutton.x_root,
-                                            ev->xbutton.y_root)))
-            {
-                if (ev->type == ButtonPress) {
-                    /* We know this is a new press, so we don't have to
-                     * block release events anymore */
-                    menu_hide_delay_reset();
-
-                    if (e->frame->child)
-                        menu_frame_select(e->frame->child, NULL, TRUE);
-                }
-                menu_frame_select(e->frame, e, TRUE);
-                if (ev->type == ButtonRelease)
-                    menu_entry_frame_execute(e, ev->xbutton.state);
-            }
-            else
-                menu_frame_hide_all();
-        }
-        ret = TRUE;
-    }
-    else if (ev->type == KeyPress || ev->type == KeyRelease) {
-        guint mods;
-        ObMenuFrame *frame;
-
-        /* get the modifiers */
-        mods = obt_keyboard_only_modmasks(ev->xkey.state);
-
-        frame = find_active_or_last_menu();
-        if (frame == NULL)
-            g_assert_not_reached(); /* there is no active menu */
-
-        /* Allow control while going thru the menu */
-        else if (ev->type == KeyPress && (mods & ~ControlMask) == 0) {
-            gunichar unikey;
-            KeySym sym;
-
-            frame->got_press = TRUE;
-            frame->press_keycode = ev->xkey.keycode;
-            frame->press_doexec = FALSE;
-
-            sym = obt_keyboard_keypress_to_keysym(ev);
-
-            if (sym == XK_Escape) {
-                menu_frame_hide_all();
-                ret = TRUE;
-            }
-
-            else if (sym == XK_Left) {
-                /* Left goes to the parent menu */
-                if (frame->parent) {
-                    /* remove focus from the child */
-                    menu_frame_select(frame, NULL, TRUE);
-                    /* and put it in the parent */
-                    menu_frame_select(frame->parent, frame->parent->selected,
-                                      TRUE);
-                }
-                ret = TRUE;
-            }
-
-            else if (sym == XK_Right || sym == XK_Return || sym == XK_KP_Enter)
-            {
-                /* Right and enter goes to the selected submenu.
-                   Enter executes instead if it's not on a submenu. */
-
-                if (frame->selected) {
-                    const ObMenuEntryType t = frame->selected->entry->type;
-
-                    if (t == OB_MENU_ENTRY_TYPE_SUBMENU) {
-                        /* make sure it is visible */
-                        menu_frame_select(frame, frame->selected, TRUE);
-                        /* move focus to the child menu */
-                        menu_frame_select_next(frame->child);
-                    }
-                    else if (sym != XK_Right) {
-                        frame->press_doexec = TRUE;
-                    }
-                }
-                ret = TRUE;
-            }
-
-            else if (sym == XK_Up) {
-                menu_frame_select_previous(frame);
-                ret = TRUE;
-            }
-
-            else if (sym == XK_Down) {
-                menu_frame_select_next(frame);
-                ret = TRUE;
-            }
-
-            else if (sym == XK_Home) {
-                menu_frame_select_first(frame);
-                ret = TRUE;
-            }
-
-            else if (sym == XK_End) {
-                menu_frame_select_last(frame);
-                ret = TRUE;
-            }
-
-            /* keyboard accelerator shortcuts. (if it was a valid key) */
-            else if (frame->entries &&
-                     (unikey =
-                      obt_keyboard_keypress_to_unichar(menu_frame_ic(frame),
-                                                       ev)))
-            {
-                GList *start;
-                GList *it;
-                ObMenuEntryFrame *found = NULL;
-                guint num_found = 0;
-
-                /* start after the selected one */
-                start = frame->entries;
-                if (frame->selected) {
-                    for (it = start; frame->selected != it->data;
-                         it = g_list_next(it))
-                        g_assert(it != NULL); /* nothing was selected? */
-                    /* next with wraparound */
-                    start = g_list_next(it);
-                    if (start == NULL) start = frame->entries;
-                }
-
-                it = start;
-                do {
-                    ObMenuEntryFrame *e = it->data;
-                    gunichar entrykey = 0;
-
-                    if (e->entry->type == OB_MENU_ENTRY_TYPE_NORMAL)
-                        entrykey = e->entry->data.normal.shortcut;
-                    else if (e->entry->type == OB_MENU_ENTRY_TYPE_SUBMENU)
-                        entrykey = e->entry->data.submenu.submenu->shortcut;
-
-                    if (unikey == entrykey) {
-                        if (found == NULL) found = e;
-                        ++num_found;
-                    }
-
-                    /* next with wraparound */
-                    it = g_list_next(it);
-                    if (it == NULL) it = frame->entries;
-                } while (it != start);
-
-                if (found) {
-                    menu_frame_select(frame, found, TRUE);
-
-                    if (num_found == 1) {
-                        if (found->entry->type == OB_MENU_ENTRY_TYPE_SUBMENU) {
-                            /* move focus to the child menu */
-                            menu_frame_select_next(frame->child);
-                        }
-                        else {
-                            frame->press_doexec = TRUE;
-                        }
-                    }
-                    ret = TRUE;
-                }
-            }
-        }
-
-        /* Use KeyRelease events for running things so that the key release
-           doesn't get sent to the focused application.
-
-           Allow ControlMask only, and don't bother if the menu is empty */
-        else if (ev->type == KeyRelease && (mods & ~ControlMask) == 0) {
-            if (frame->press_keycode == ev->xkey.keycode &&
-                frame->got_press &&
-                frame->press_doexec)
-            {
-                if (frame->selected)
-                    menu_entry_frame_execute(frame->selected, ev->xkey.state);
-            }
-        }
-    }
-
-    return ret;
-}
-
-static gboolean event_look_for_menu_enter(XEvent *ev, gpointer data)
-{
-    const ObMenuFrame *f = (ObMenuFrame*)data;
-    ObMenuEntryFrame *e;
-    return ev->type == EnterNotify &&
-        (e = g_hash_table_lookup(menu_frame_map, &ev->xcrossing.window)) &&
-        e->frame == f && !e->ignore_enters;
-}
-
-static void event_handle_menu(ObMenuFrame *frame, XEvent *ev)
-{
-    ObMenuFrame *f;
-    ObMenuEntryFrame *e;
-
-    switch (ev->type) {
-    case MotionNotify:
-        /* We need to catch MotionNotify in addition to EnterNotify because
-           it is possible for the menu to be opened under the mouse cursor, and
-           moving the mouse should select the item. */
-        if ((e = g_hash_table_lookup(menu_frame_map, &ev->xmotion.window))) {
-            if (e->ignore_enters)
-                --e->ignore_enters;
-            else if (!(f = find_active_menu()) ||
-                     f == e->frame ||
-                     f->parent == e->frame ||
-                     f->child == e->frame)
-                menu_frame_select(e->frame, e, FALSE);
-        }
-        break;
-    case EnterNotify:
-        if ((e = g_hash_table_lookup(menu_frame_map, &ev->xcrossing.window))) {
-            if (e->ignore_enters)
-                --e->ignore_enters;
-            else if (!(f = find_active_menu()) ||
-                     f == e->frame ||
-                     f->parent == e->frame ||
-                     f->child == e->frame)
-                menu_frame_select(e->frame, e, FALSE);
-        }
-        break;
-    case LeaveNotify:
-        /* ignore leaves when we're already in the window */
-        if (ev->xcrossing.detail == NotifyInferior)
-            break;
-
-        if ((e = g_hash_table_lookup(menu_frame_map, &ev->xcrossing.window))) {
-            /* check if an EnterNotify event is coming, and if not, then select
-               nothing in the menu */
-            if (!xqueue_exists_local(event_look_for_menu_enter, e->frame))
-                menu_frame_select(e->frame, NULL, FALSE);
-        }
-        break;
-    }
-}
-
 static gboolean event_handle_user_input(ObClient *client, XEvent *e)
 {
     g_assert(e->type == ButtonPress || e->type == ButtonRelease ||
              e->type == MotionNotify || e->type == KeyPress ||
              e->type == KeyRelease);
-
-    if (menu_frame_visible) {
-        if (event_handle_menu_input(e))
-            /* don't use the event if the menu used it, but if the menu
-               didn't use it and it's a keypress that is bound, it will
-               close the menu and be used */
-            return TRUE;
-    }
 
     /* if the keyboard interactive action uses the event then dont
        use it for bindings. likewise is moveresize uses the event. */

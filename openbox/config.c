@@ -18,6 +18,7 @@
 */
 
 #include "config.h"
+#include "debug.h"
 #include "keyboard.h"
 #include "mouse.h"
 #include "actions.h"
@@ -55,12 +56,11 @@ gchar   *config_title_layout;
 
 gboolean config_animate_iconify;
 
-RrFont *config_font_activewindow;
-RrFont *config_font_inactivewindow;
-RrFont *config_font_menuitem;
-RrFont *config_font_menutitle;
-RrFont *config_font_activeosd;
-RrFont *config_font_inactiveosd;
+gchar   *config_title_layout_gtk;
+gchar   *config_titlebar_font;
+gint     config_decor_min_border;
+gboolean config_edge_tiling;
+gchar   *config_compositor_command;
 
 guint   config_desktops_num;
 GSList *config_desktops_names;
@@ -700,6 +700,36 @@ static void parse_margins(xmlNodePtr node, gpointer d)
         config_margins.bottom = MAX(0, obt_xml_node_int(n));
 }
 
+/* Convert Openbox's titleLayout letters to the GTK/metacity button layout
+   syntax used by the GTK decoration backend.  N=icon (window menu),
+   I=iconify, M=maximize, C=close, L=label (the separator between the left
+   and right side).  S (shade) and D (all desktops) have no GTK titlebutton
+   and are dropped. */
+gchar *config_title_layout_to_gtk(const gchar *ob)
+{
+    GString *left = g_string_new(NULL), *right = g_string_new(NULL);
+    GString *cur = left;
+    const gchar *c;
+
+    for (c = ob; c && *c; ++c) {
+        const gchar *name = NULL;
+        switch (g_ascii_toupper(*c)) {
+        case 'N': name = "menu"; break;
+        case 'I': name = "minimize"; break;
+        case 'M': name = "maximize"; break;
+        case 'C': name = "close"; break;
+        case 'L': cur = right; continue;
+        default: continue;
+        }
+        if (cur->len) g_string_append_c(cur, ',');
+        g_string_append(cur, name);
+    }
+    g_string_append_c(left, ':');
+    g_string_append(left, right->str);
+    g_string_free(right, TRUE);
+    return g_string_free(left, FALSE);
+}
+
 static void parse_theme(xmlNodePtr node, gpointer d)
 {
     xmlNodePtr n;
@@ -713,6 +743,10 @@ static void parse_theme(xmlNodePtr node, gpointer d)
         c = obt_xml_node_string(n);
         config_theme = obt_paths_expand_tilde(c);
         g_free(c);
+        /* Openbox themes are not used: decorations, menus and popups are
+           drawn by GTK with the active GTK theme. */
+        ob_debug("Ignoring <theme><name>%s</name>: decorations follow the "
+                 "GTK theme", config_theme);
     }
     if ((n = obt_xml_find_node(node, "titleLayout"))) {
         gchar *c, *d;
@@ -724,11 +758,22 @@ static void parse_theme(xmlNodePtr node, gpointer d)
         for (c = config_title_layout; *c != '\0'; ++c)
             for (d = c+1; *d != '\0'; ++d)
                 if (*c == *d) *d = ' ';
+
+        g_free(config_title_layout_gtk);
+        config_title_layout_gtk =
+            config_title_layout_to_gtk(config_title_layout);
+    }
+    if ((n = obt_xml_find_node(node, "buttonLayout"))) {
+        /* GTK syntax directly, e.g. "menu:minimize,maximize,close" */
+        g_free(config_title_layout_gtk);
+        config_title_layout_gtk = obt_xml_node_string(n);
     }
     if ((n = obt_xml_find_node(node, "keepBorder")))
         config_theme_keepborder = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "animateIconify")))
         config_animate_iconify = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "minBorder")))
+        config_decor_min_border = CLAMP(obt_xml_node_int(n), 0, 32);
     if ((n = obt_xml_find_node(node, "windowListIconSize"))) {
         config_theme_window_list_icon_size = obt_xml_node_int(n);
         if (config_theme_window_list_icon_size < 16)
@@ -741,65 +786,62 @@ static void parse_theme(xmlNodePtr node, gpointer d)
          n;
          n = obt_xml_find_node(n->next, "font"))
     {
-        xmlNodePtr   fnode;
-        RrFont     **font;
-        gchar       *name = g_strdup(RrDefaultFontFamily);
-        gint         size = RrDefaultFontSize;
-        RrFontWeight weight = RrDefaultFontWeight;
-        RrFontSlant  slant = RrDefaultFontSlant;
+        xmlNodePtr fnode;
+        GString *desc;
 
-        if (obt_xml_attr_contains(n, "place", "ActiveWindow"))
-            font = &config_font_activewindow;
-        else if (obt_xml_attr_contains(n, "place", "InactiveWindow"))
-            font = &config_font_inactivewindow;
-        else if (obt_xml_attr_contains(n, "place", "MenuHeader"))
-            font = &config_font_menutitle;
-        else if (obt_xml_attr_contains(n, "place", "MenuItem"))
-            font = &config_font_menuitem;
-        else if (obt_xml_attr_contains(n, "place", "ActiveOnScreenDisplay"))
-            font = &config_font_activeosd;
-        else if (obt_xml_attr_contains(n, "place", "OnScreenDisplay"))
-            font = &config_font_activeosd;
-        else if (obt_xml_attr_contains(n, "place","InactiveOnScreenDisplay"))
-            font = &config_font_inactiveosd;
-        else
+        /* only the titlebar font is configurable; menus, prompts and
+           popups use the GTK font */
+        if (!obt_xml_attr_contains(n, "place", "ActiveWindow"))
             continue;
 
+        if ((fnode = obt_xml_find_node(n->children, "description"))) {
+            g_free(config_titlebar_font);
+            config_titlebar_font = obt_xml_node_string(fnode);
+            continue;
+        }
+
+        desc = g_string_new(NULL);
         if ((fnode = obt_xml_find_node(n->children, "name"))) {
-            g_free(name);
-            name = obt_xml_node_string(fnode);
-        }
-        if ((fnode = obt_xml_find_node(n->children, "size"))) {
-            int s = obt_xml_node_int(fnode);
-            if (s > 0) {
-                size = s;
-                if (obt_xml_attr_contains(fnode, "type", "absolute"))
-                    size = -size;
-            }
-        }
+            gchar *s = obt_xml_node_string(fnode);
+            g_string_append(desc, s);
+            g_free(s);
+        } else
+            g_string_append(desc, "Sans");
         if ((fnode = obt_xml_find_node(n->children, "weight"))) {
             gchar *w = obt_xml_node_string(fnode);
             if (!g_ascii_strcasecmp(w, "Bold"))
-                weight = RR_FONTWEIGHT_BOLD;
+                g_string_append(desc, " Bold");
             g_free(w);
         }
         if ((fnode = obt_xml_find_node(n->children, "slant"))) {
             gchar *s = obt_xml_node_string(fnode);
             if (!g_ascii_strcasecmp(s, "Italic"))
-                slant = RR_FONTSLANT_ITALIC;
-            if (!g_ascii_strcasecmp(s, "Oblique"))
-                slant = RR_FONTSLANT_OBLIQUE;
+                g_string_append(desc, " Italic");
+            else if (!g_ascii_strcasecmp(s, "Oblique"))
+                g_string_append(desc, " Oblique");
             g_free(s);
         }
-
-        *font = RrFontOpen(ob_rr_inst, name, size, weight, slant);
-        g_free(name);
-
-        if ((fnode = obt_xml_find_node(n->children, "description"))) {
-            gchar *s = obt_xml_node_string(fnode);
-            RrFontDescriptionFromString(*font, s);
-            g_free(s);
+        if ((fnode = obt_xml_find_node(n->children, "size"))) {
+            int sz = obt_xml_node_int(fnode);
+            if (sz > 0)
+                g_string_append_printf(desc, " %d%s", sz,
+                                       obt_xml_attr_contains(fnode, "type",
+                                                             "absolute") ?
+                                       "px" : "");
         }
+        g_free(config_titlebar_font);
+        config_titlebar_font = g_string_free(desc, FALSE);
+    }
+}
+
+static void parse_compositor(xmlNodePtr node, gpointer d)
+{
+    xmlNodePtr n;
+
+    node = node->children;
+    if ((n = obt_xml_find_node(node, "command"))) {
+        g_free(config_compositor_command);
+        config_compositor_command = obt_xml_node_string(n);
     }
 }
 
@@ -849,6 +891,8 @@ static void parse_resize(xmlNodePtr node, gpointer d)
 
     if ((n = obt_xml_find_node(node, "drawContents")))
         config_resize_redraw = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "edgeTiling")))
+        config_edge_tiling = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "popupShow"))) {
         config_resize_popup_show = obt_xml_node_int(n);
         if (obt_xml_node_contains(n, "Always"))
@@ -1129,14 +1173,14 @@ void config_startup(ObtXmlInst *i)
     config_theme_keepborder = TRUE;
     config_theme_window_list_icon_size = 36;
 
-    config_font_activewindow = NULL;
-    config_font_inactivewindow = NULL;
-    config_font_menuitem = NULL;
-    config_font_menutitle = NULL;
-    config_font_activeosd = NULL;
-    config_font_inactiveosd = NULL;
+    config_title_layout_gtk = NULL;
+    config_titlebar_font = NULL;
+    config_decor_min_border = 4;
+    config_edge_tiling = FALSE;
+    config_compositor_command = NULL;
 
     obt_xml_register(i, "theme", parse_theme, NULL);
+    obt_xml_register(i, "compositor", parse_compositor, NULL);
 
     config_desktops_num = 4;
     config_screen_firstdesk = 1;
@@ -1214,12 +1258,12 @@ void config_shutdown(void)
 
     g_free(config_title_layout);
 
-    RrFontClose(config_font_activewindow);
-    RrFontClose(config_font_inactivewindow);
-    RrFontClose(config_font_menuitem);
-    RrFontClose(config_font_menutitle);
-    RrFontClose(config_font_activeosd);
-    RrFontClose(config_font_inactiveosd);
+    g_free(config_title_layout_gtk);
+    config_title_layout_gtk = NULL;
+    g_free(config_titlebar_font);
+    config_titlebar_font = NULL;
+    g_free(config_compositor_command);
+    config_compositor_command = NULL;
 
     for (it = config_desktops_names; it; it = g_slist_next(it))
         g_free(it->data);

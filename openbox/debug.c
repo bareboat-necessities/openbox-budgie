@@ -50,7 +50,7 @@ void ob_debug_startup(void)
 {
     ObtPaths *p = obt_paths_new();
     gchar *dir = g_build_filename(obt_paths_cache_home(p),
-                                  "openbox", NULL);
+                                  OB_CONFIG_DIR_NAME, NULL);
 
     /* log messages to a log file!  fancy, no? */
     if (!obt_paths_mkdir_path(dir, 0777))
@@ -58,7 +58,7 @@ void ob_debug_startup(void)
                   dir, g_strerror(errno));
     else {
         gchar *name = g_build_filename(obt_paths_cache_home(p),
-                                       "openbox", "openbox.log", NULL);
+                                       OB_CONFIG_DIR_NAME, "openbox-budgie.log", NULL);
         /* unlink it before opening to remove competition */
         unlink(name);
         log_file = fopen(name, "w");

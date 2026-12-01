@@ -33,7 +33,12 @@
 #include "focus_cycle_popup.h"
 #include "moveresize.h"
 #include "frame.h"
-#include "framerender.h"
+#include "decor.h"
+#include "gtkui.h"
+#include "compositor.h"
+#include "configimport.h"
+#include "budgie/budgie.h"
+#include "version.h"
 #include "keyboard.h"
 #include "mouse.h"
 #include "menuframe.h"
@@ -44,7 +49,6 @@
 #include "prompt.h"
 #include "gettext.h"
 #include "obrender/render.h"
-#include "obrender/theme.h"
 #include "obt/display.h"
 #include "obt/xqueue.h"
 #include "obt/signal.h"
@@ -84,7 +88,6 @@
 
 RrInstance   *ob_rr_inst;
 RrImageCache *ob_rr_icons;
-RrTheme      *ob_rr_theme;
 GMainLoop    *ob_main_loop;
 gint          ob_screen;
 gboolean      ob_replace_wm = FALSE;
@@ -106,6 +109,8 @@ static guint     remote_control = 0;
 static gboolean  being_replaced = FALSE;
 static gchar    *config_file = NULL;
 static gchar    *startup_cmd = NULL;
+static gboolean  import_config = FALSE;
+static gboolean  import_force = FALSE;
 
 static void signal_handler(gint signal, gpointer data);
 static void remove_args(gint *argc, gchar **argv, gint index, gint num);
@@ -148,6 +153,12 @@ gint main(gint argc, gchar **argv)
     if (!remote_control)
         session_startup(argc, argv);
 
+    if (import_config) {
+        /* explicit, one-shot import of an existing Openbox configuration;
+           never done implicitly */
+        exit(configimport_run(import_force) ? EXIT_SUCCESS : EXIT_FAILURE);
+    }
+
     if (!obt_display_open(NULL))
         ob_exit_with_error(_("Failed to open the display from the DISPLAY environment variable."));
 
@@ -162,6 +173,9 @@ gint main(gint argc, gchar **argv)
     }
 
     ob_main_loop = g_main_loop_new(NULL, FALSE);
+
+    /* GTK gets its own, separate display connection (see gtkui.h) */
+    gtkui_init(&argc, &argv);
 
     /* set up signal handlers, they are called from the mainloop
        in the main program's thread */
@@ -244,7 +258,7 @@ gint main(gint argc, gchar **argv)
                 /* parse/load user options */
                 if ((config_file &&
                      obt_xml_load_file(i, config_file, "openbox_config")) ||
-                    obt_xml_load_config_file(i, "openbox", "rc.xml",
+                    obt_xml_load_config_file(i, OB_CONFIG_DIR_NAME, "rc.xml",
                                              "openbox_config"))
                 {
                     obt_xml_tree_from_root(i);
@@ -267,7 +281,7 @@ gint main(gint argc, gchar **argv)
 
                 if (obt_xml_last_error(i)) {
                     xml_error_string = g_strdup_printf(
-                        _("One or more XML syntax errors were found while parsing the Openbox configuration files.  See stdout for more information.  The last error seen was in file \"%s\" line %d, with message: %s"),
+                        _("One or more XML syntax errors were found while parsing the Openbox Budgie configuration files.  See stdout for more information.  The last error seen was in file \"%s\" line %d, with message: %s"),
                         obt_xml_last_error_file(i),
                         obt_xml_last_error_line(i),
                         obt_xml_last_error_message(i));
@@ -277,36 +291,22 @@ gint main(gint argc, gchar **argv)
                 obt_xml_instance_unref(i);
             }
 
-            /* load the theme specified in the rc file */
-            {
-                RrTheme *theme;
-                if ((theme = RrThemeNew(ob_rr_inst, config_theme, TRUE,
-                                        config_font_activewindow,
-                                        config_font_inactivewindow,
-                                        config_font_menutitle,
-                                        config_font_menuitem,
-                                        config_font_activeosd,
-                                        config_font_inactiveosd)))
-                {
-                    RrThemeFree(ob_rr_theme);
-                    ob_rr_theme = theme;
-                }
-                if (ob_rr_theme == NULL)
-                    ob_exit_with_error(_("Unable to load a theme."));
-
-                OBT_PROP_SETS(obt_root(ob_screen), OB_THEME,
-                              ob_rr_theme->name);
-            }
-
             if (reconfigure) {
                 GList *it;
 
-                /* update all existing windows for the new theme */
+                /* redraw all existing windows */
                 for (it = client_list; it; it = g_list_next(it)) {
                     ObClient *c = it->data;
                     frame_adjust_theme(c->frame);
                 }
             }
+            /* Budgie settings and D-Bus services (Budgie mode only) come
+               first: they provide settings used by everything below */
+            budgie_startup(reconfigure);
+            frame_startup(reconfigure);
+            compositor_startup(reconfigure);
+            gtkui_startup(reconfigure);
+            if (!reconfigure) configimport_show_hint();
             event_startup(reconfigure);
             /* focus_backup is used for stacking, so this needs to come before
                anything that calls stacking_add */
@@ -328,6 +328,8 @@ gint main(gint argc, gchar **argv)
             menu_frame_startup(reconfigure);
             menu_startup(reconfigure);
             prompt_startup(reconfigure);
+            /* Budgie keyboard shortcuts are merged with the rc.xml ones */
+            budgie_bindings_startup(reconfigure);
 
             if (!reconfigure) {
                 /* do this after everything is started so no events will get
@@ -373,7 +375,7 @@ gint main(gint argc, gchar **argv)
             /* look for parsing errors */
             if (xml_error_string) {
                 xmlprompt = prompt_show_message(xml_error_string,
-                                                _("Openbox Syntax Error"),
+                                                _("Openbox Budgie Syntax Error"),
                                                 _("Close"));
                 g_free(xml_error_string);
                 xml_error_string = NULL;
@@ -391,6 +393,7 @@ gint main(gint argc, gchar **argv)
             if (!reconfigure)
                 window_unmanage_all();
 
+            budgie_bindings_shutdown(reconfigure);
             prompt_shutdown(reconfigure);
             menu_shutdown(reconfigure);
             menu_frame_shutdown(reconfigure);
@@ -410,6 +413,10 @@ gint main(gint argc, gchar **argv)
             window_shutdown(reconfigure);
             sn_shutdown(reconfigure);
             event_shutdown(reconfigure);
+            gtkui_shutdown(reconfigure);
+            compositor_shutdown(reconfigure);
+            frame_shutdown(reconfigure);
+            budgie_shutdown(reconfigure);
             config_shutdown();
             actions_shutdown(reconfigure);
         } while (reconfigure);
@@ -417,7 +424,6 @@ gint main(gint argc, gchar **argv)
 
     XSync(obt_display, FALSE);
 
-    RrThemeFree(ob_rr_theme);
     RrImageCacheUnref(ob_rr_icons);
     RrInstanceFree(ob_rr_inst);
 
@@ -517,11 +523,19 @@ static void signal_handler(gint signal, gpointer data)
 
 static void print_version(void)
 {
-    g_print("Openbox %s\n", PACKAGE_VERSION);
+    g_print("Openbox Budgie %s", PACKAGE_VERSION);
+    if (*OB_BUILD_ID) g_print(" (%s)", OB_BUILD_ID);
+    g_print("\n");
+    g_print("Based on Openbox %s, upstream commit %s\n",
+            OB_UPSTREAM_VERSION, OB_UPSTREAM_COMMIT);
+    g_print("Decorations: GTK 3 (libmetacity GTK theme backend)\n");
+    g_print("%s\n\n", PACKAGE_URL);
     g_print(_("Copyright (c)"));
     g_print(" 2004   Mikael Magnusson\n");
     g_print(_("Copyright (c)"));
-    g_print(" 2002   Dana Jansens\n\n");
+    g_print(" 2002   Dana Jansens\n");
+    g_print(_("Copyright (c)"));
+    g_print(" 2026   Openbox Budgie contributors\n\n");
     g_print("This program comes with ABSOLUTELY NO WARRANTY.\n");
     g_print("This is free software, and you are welcome to redistribute it\n");
     g_print("under certain conditions. See the file COPYING for details.\n\n");
@@ -529,20 +543,27 @@ static void print_version(void)
 
 static void print_help(void)
 {
-    g_print(_("Syntax: openbox [options]\n"));
+    g_print(_("Syntax: openbox-budgie [options]\n"));
     g_print(_("\nOptions:\n"));
     g_print(_("  --help              Display this help and exit\n"));
     g_print(_("  --version           Display the version and exit\n"));
     g_print(_("  --replace           Replace the currently running window manager\n"));
-    /* TRANSLATORS: if you translate "FILE" here, make sure to keep the "Specify..."
-       aligned still, if you have to, make a new line with \n and 22 spaces. It's
-       fine to leave it as FILE though. */
     g_print(_("  --config-file FILE  Specify the path to the config file to use\n"));
     g_print(_("  --sm-disable        Disable connection to the session manager\n"));
-    g_print(_("\nPassing messages to a running Openbox instance:\n"));
-    g_print(_("  --reconfigure       Reload Openbox's configuration\n"));
-    g_print(_("  --restart           Restart Openbox\n"));
-    g_print(_("  --exit              Exit Openbox\n"));
+    g_print(_("  --budgie            Run as the window manager of a Budgie session:\n"
+              "                      use Budgie/GNOME settings and provide the\n"
+              "                      D-Bus services Budgie components expect\n"));
+    g_print(_("  --no-budgie         Never enable Budgie integration (standalone)\n"));
+    g_print(_("\nConfiguration:\n"));
+    g_print(_("  --import-openbox-config [--force]\n"
+              "                      Copy rc.xml, menu.xml, autostart and environment\n"
+              "                      from ~/.config/openbox to ~/.config/openbox-budgie.\n"
+              "                      Existing files are kept unless --force is given;\n"
+              "                      the Openbox files are never modified.\n"));
+    g_print(_("\nPassing messages to a running Openbox Budgie instance:\n"));
+    g_print(_("  --reconfigure       Reload the configuration\n"));
+    g_print(_("  --restart           Restart the window manager\n"));
+    g_print(_("  --exit              Exit the window manager\n"));
     g_print(_("\nDebugging options:\n"));
     g_print(_("  --sync              Run in synchronous mode\n"));
     g_print(_("  --startup CMD       Run CMD after starting\n"));
@@ -622,6 +643,22 @@ static void parse_args(gint *argc, gchar **argv)
         }
         else if (!strcmp(argv[i], "--g-fatal-warnings")) {
             g_log_set_always_fatal(G_LOG_LEVEL_CRITICAL);
+        }
+        else if (!strcmp(argv[i], "--budgie")) {
+            budgie_request_mode(BUDGIE_MODE_ON);
+            remove_args(argc, argv, i, 1);
+            --i;
+        }
+        else if (!strcmp(argv[i], "--no-budgie")) {
+            budgie_request_mode(BUDGIE_MODE_OFF);
+            remove_args(argc, argv, i, 1);
+            --i;
+        }
+        else if (!strcmp(argv[i], "--import-openbox-config")) {
+            import_config = TRUE;
+        }
+        else if (!strcmp(argv[i], "--force")) {
+            import_force = TRUE;
         }
         else if (!strcmp(argv[i], "--replace")) {
             ob_replace_wm = TRUE;

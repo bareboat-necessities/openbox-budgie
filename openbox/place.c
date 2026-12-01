@@ -26,6 +26,7 @@
 #include "dock.h"
 #include "debug.h"
 #include "place_overlap.h"
+#include "budgie/budgie.h"
 
 static Rect *choose_pointer_monitor(ObClient *c)
 {
@@ -334,6 +335,33 @@ static void place_per_app_setting_size(ObClient *client, Rect *screen,
     }
 }
 
+/* attach-modal-dialogs: centred horizontally on the parent, just below
+   its titlebar (like mutter's attached dialogs) */
+static gboolean place_attached(ObClient *client, gint *x, gint *y,
+                               Size frame_size)
+{
+    ObClient *p;
+
+    if (!client->attached || !client->parents) return FALSE;
+    p = client->parents->data;
+    *x = p->frame->area.x + (p->frame->area.width - frame_size.width) / 2;
+    *y = p->frame->area.y + MAX(0, p->frame->size.top);
+    return TRUE;
+}
+
+/* org.gnome.mutter center-new-windows in Budgie mode */
+static gboolean place_centered(ObClient *client, Rect *area, gint *x, gint *y,
+                               Size frame_size)
+{
+    if (!budgie_center_new_windows()) return FALSE;
+    if (client->type != OB_CLIENT_TYPE_NORMAL &&
+        client->type != OB_CLIENT_TYPE_DIALOG)
+        return FALSE;
+    *x = area->x + (area->width - frame_size.width) / 2;
+    *y = area->y + (area->height - frame_size.height) / 2;
+    return TRUE;
+}
+
 static gboolean place_transient_splash(ObClient *client, Rect *area,
                                        gint *x, gint *y, Size frame_size)
 {
@@ -495,7 +523,9 @@ gboolean place_client(ObClient *client, gboolean client_to_be_foregrounded,
     ret =
         place_per_app_setting_position(client, monitor_area, x, y, settings,
                                        frame_size) ||
+        place_attached(client, x, y, frame_size) ||
         place_transient_splash(client, monitor_area, x, y, frame_size) ||
+        place_centered(client, monitor_area, x, y, frame_size) ||
         place_under_mouse(client, x, y, frame_size) ||
         place_least_overlap(client, monitor_area, x, y, frame_size);
     g_assert(ret);

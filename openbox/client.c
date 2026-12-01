@@ -30,6 +30,8 @@
 #include "event.h"
 #include "grab.h"
 #include "prompt.h"
+#include "gtkui.h"
+#include "budgie/budgie.h"
 #include "focus.h"
 #include "focus_cycle.h"
 #include "stacking.h"
@@ -113,13 +115,17 @@ static gboolean client_can_steal_focus(ObClient *self,
                                        gboolean request_from_user,
                                        Time steal_time, Time launch_time);
 static void client_setup_default_decor_and_functions(ObClient *self);
+static void client_move_attached(ObClient *self, gint dx, gint dy);
 static void client_setup_decor_undecorated(ObClient *self);
 
 void client_startup(gboolean reconfig)
 {
-    client_default_icon = RrImageNewFromData(
-        ob_rr_icons, ob_rr_theme->def_win_icon,
-        ob_rr_theme->def_win_icon_w, ob_rr_theme->def_win_icon_h);
+    {
+        gint w, h;
+        const RrPixel32 *icon = gtkui_default_icon(&w, &h);
+        client_default_icon = RrImageNewFromData(ob_rr_icons,
+                                                 (RrPixel32*)icon, w, h);
+    }
 
     if (reconfig) return;
 
@@ -225,7 +231,7 @@ void client_manage(Window window, ObPrompt *prompt)
     /* choose the events we want to receive on the CLIENT window
        (ObPrompt windows can request events too) */
     attrib_set.event_mask = CLIENT_EVENTMASK |
-        (prompt ? prompt->event_mask : 0);
+        0;
     attrib_set.do_not_propagate_mask = CLIENT_NOPROPAGATEMASK;
     XChangeWindowAttributes(obt_display, window,
                             CWEventMask|CWDontPropagate, &attrib_set);
@@ -720,6 +726,7 @@ void client_unmanage(ObClient *self)
     g_free(self->startup_id);
     g_free(self->wm_command);
     g_free(self->title);
+    g_free(self->gtk_theme_variant);
     g_free(self->icon_title);
     g_free(self->original_title);
     g_free(self->name);
@@ -1215,6 +1222,10 @@ static void client_get_all(ObClient *self, gboolean real)
     client_get_type_and_transientness(self);
     client_update_normal_hints(self);
 
+    /* client-side decorations and theme variant affect the frame */
+    client_update_gtk_frame_extents(self);
+    client_update_gtk_theme_variant(self);
+
     /* set up the maximum possible decor/functions */
     client_setup_default_decor_and_functions(self);
 
@@ -1242,6 +1253,7 @@ static void client_get_all(ObClient *self, gboolean real)
     /* this may have already been called from client_update_wmhints */
     if (!self->parents && !self->transient_for_group)
         client_update_transient_for(self);
+    client_update_attached(self);
 
     client_get_startup_id(self);
     client_get_desktop(self);/* uses transient data/group/startup id if a
@@ -2373,11 +2385,12 @@ void client_update_icons(ObClient *self)
        but, if it has parents, then one of them will have an icon already
     */
     if (!self->icon_set && !self->parents) {
-        RrPixel32 *icon = ob_rr_theme->def_win_icon;
+        gint dw, dh;
+        const RrPixel32 *icon = gtkui_default_icon(&dw, &dh);
         gulong *ldata; /* use a long here to satisfy OBT_PROP_SETA32 */
 
-        w = ob_rr_theme->def_win_icon_w;
-        h = ob_rr_theme->def_win_icon_h;
+        w = dw;
+        h = dh;
         ldata = g_new(gulong, w*h+2);
         ldata[0] = w;
         ldata[1] = h;
@@ -3273,7 +3286,8 @@ void client_configure(ObClient *self, gint x, gint y, gint w, gint h,
     /* if the client is enlarging, then resize the client before the frame */
     if (send_resize_client && (w > oldclient.width || h > oldclient.height)) {
         XMoveResizeWindow(obt_display, self->window,
-                          self->frame->size.left, self->frame->size.top,
+                          self->frame->invisible.left + self->frame->size.left,
+                          self->frame->invisible.top + self->frame->size.top,
                           MAX(w, oldclient.width), MAX(h, oldclient.height));
         frame_adjust_client_area(self->frame);
     }
@@ -3303,6 +3317,11 @@ void client_configure(ObClient *self, gint x, gint y, gint w, gint h,
 
         if (!user)
             event_end_ignore_all_enters(ignore_start);
+
+        /* attached modal dialogs move with their parent */
+        if (fmoved && self->managed)
+            client_move_attached(self, self->frame->area.x - oldframe.x,
+                                 self->frame->area.y - oldframe.y);
     }
 
     if (!user || final) {
@@ -3368,7 +3387,8 @@ void client_configure(ObClient *self, gint x, gint y, gint w, gint h,
     {
         frame_adjust_client_area(self->frame);
         XMoveResizeWindow(obt_display, self->window,
-                          self->frame->size.left, self->frame->size.top, w, h);
+                          self->frame->invisible.left + self->frame->size.left,
+                          self->frame->invisible.top + self->frame->size.top, w, h);
     }
 
     XFlush(obt_display);
@@ -3536,6 +3556,10 @@ void client_iconify(ObClient *self, gboolean iconic, gboolean curdesk,
 void client_maximize(ObClient *self, gboolean max, gint dir)
 {
     gint x, y, w, h;
+
+    /* maximizing ends tiling */
+    if (max)
+        self->tiled = OB_CLIENT_TILE_NONE;
 
     g_assert(dir == 0 || dir == 1 || dir == 2);
     if (!(self->functions & OB_CLIENT_FUNC_MAXIMIZE) && max) return;/* can't */
@@ -4789,4 +4813,134 @@ gboolean client_has_relative(ObClient *self)
 gboolean client_on_localhost(ObClient *self)
 {
     return self->client_machine == NULL;
+}
+
+
+/* ---------------------------------------------------------------------- */
+/* Openbox Budgie additions                                                */
+
+void client_update_gtk_frame_extents(ObClient *self)
+{
+    guint32 *data;
+    guint num;
+    gboolean had = self->has_gtk_frame_extents;
+    Strut old = self->gtk_frame_extents;
+
+    self->has_gtk_frame_extents = FALSE;
+    STRUT_SET(self->gtk_frame_extents, 0, 0, 0, 0);
+    if (OBT_PROP_GETA32(self->window, GTK_FRAME_EXTENTS, CARDINAL,
+                        &data, &num))
+    {
+        if (num == 4) {
+            /* order: left, right, top, bottom */
+            STRUT_SET(self->gtk_frame_extents,
+                      MIN(data[0], 512), MIN(data[2], 512),
+                      MIN(data[1], 512), MIN(data[3], 512));
+            self->has_gtk_frame_extents = TRUE;
+        }
+        g_free(data);
+    }
+
+    if (self->frame && (had != self->has_gtk_frame_extents ||
+                        !STRUT_EQUAL(old, self->gtk_frame_extents)))
+    {
+        /* keep the window the user sees where it is */
+        frame_adjust_area(self->frame, TRUE, TRUE, FALSE);
+        client_reconfigure(self, FALSE);
+    }
+}
+
+void client_update_gtk_theme_variant(ObClient *self)
+{
+    gchar *v = NULL;
+
+    if (!OBT_PROP_GETS_UTF8(self->window, GTK_THEME_VARIANT, &v))
+        v = NULL;
+    if (g_strcmp0(v, self->gtk_theme_variant)) {
+        g_free(self->gtk_theme_variant);
+        self->gtk_theme_variant = v;
+        if (self->frame) {
+            frame_adjust_area(self->frame, FALSE, TRUE, FALSE);
+            client_reconfigure(self, FALSE);
+        }
+    } else
+        g_free(v);
+}
+
+void client_update_attached(ObClient *self)
+{
+    gboolean a;
+
+    /* attach-modal-dialogs: a modal dialog for a single parent window is
+       attached to it, centred below its titlebar, and moves with it */
+    a = budgie_attach_modal_dialogs() &&
+        self->type == OB_CLIENT_TYPE_DIALOG && self->modal &&
+        !self->transient_for_group &&
+        self->parents && !self->parents->next;
+    if (a != self->attached) {
+        self->attached = a;
+        if (self->frame && self->managed) {
+            frame_adjust_area(self->frame, FALSE, TRUE, FALSE);
+            client_reconfigure(self, FALSE);
+        }
+    }
+}
+
+static void client_move_attached(ObClient *self, gint dx, gint dy)
+{
+    GSList *it;
+
+    if (!dx && !dy) return;
+    for (it = self->transients; it; it = g_slist_next(it)) {
+        ObClient *t = it->data;
+        if (t->attached && t->managed && !t->iconic)
+            client_move(t, t->area.x + dx, t->area.y + dy);
+    }
+}
+
+void client_tile(ObClient *self, ObClientTile tile)
+{
+    Rect *a;
+    gint x, y, w, h;
+
+    if (!(self->functions & OB_CLIENT_FUNC_RESIZE) ||
+        !(self->functions & OB_CLIENT_FUNC_MOVE) || self->fullscreen)
+        return;
+
+    if (tile == OB_CLIENT_TILE_NONE) {
+        if (self->tiled == OB_CLIENT_TILE_NONE) return;
+        self->tiled = OB_CLIENT_TILE_NONE;
+        x = self->pre_tile_area.x;
+        y = self->pre_tile_area.y;
+        w = self->pre_tile_area.width;
+        h = self->pre_tile_area.height;
+        client_configure(self, x, y, w, h, TRUE, TRUE, FALSE);
+        return;
+    }
+
+    if (self->max_horz || self->max_vert)
+        client_maximize(self, FALSE, 0);
+    if (self->shaded)
+        client_shade(self, FALSE);
+
+    if (self->tiled == OB_CLIENT_TILE_NONE)
+        self->pre_tile_area = self->area;
+    self->tiled = tile;
+
+    a = screen_area(self->desktop, client_monitor(self), NULL);
+
+    {
+        Rect r;
+
+        /* the visible frame fills half of the work area */
+        w = a->width / 2;
+        RECT_SET(r, a->x + (tile == OB_CLIENT_TILE_RIGHT ? a->width - w : 0),
+                 a->y, w, a->height);
+        /* the decoration state (and so its size) depends on tiling */
+        frame_adjust_area(self->frame, FALSE, TRUE, TRUE);
+        frame_rect_to_client(self->frame, &r);
+        client_configure(self, r.x, r.y, r.width, r.height,
+                         TRUE, TRUE, FALSE);
+    }
+    g_slice_free(Rect, a);
 }

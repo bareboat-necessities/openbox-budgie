@@ -19,6 +19,7 @@
 #ifndef ob__translate_h
 #define ob__translate_h
 
+#include "obrender/render.h"
 #include <glib.h>
 
 gboolean translate_button(const gchar *str, guint *state, guint *keycode);

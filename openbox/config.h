@@ -156,19 +156,24 @@ extern gchar *config_title_layout;
 extern gboolean config_animate_iconify;
 /*! Size of icons in focus switching dialogs */
 extern guint config_theme_window_list_icon_size;
+/*! The titlebar button layout in GTK syntax derived from rc.xml
+  (<titleLayout> or <buttonLayout>), or NULL to follow GTK/Budgie */
+extern gchar *config_title_layout_gtk;
+/*! A Pango font description for window titles, or NULL for the GTK theme */
+extern gchar *config_titlebar_font;
+/*! Minimum left/right/bottom border in pixels when no compositing manager
+  provides invisible resize borders */
+extern gint config_decor_min_border;
+/*! Tile windows dropped on the left/right monitor edge, maximize on the
+  top edge (standalone mode; Budgie mode uses org.gnome.mutter edge-tiling) */
+extern gboolean config_edge_tiling;
+/*! The compositing manager helper to start (NULL = mode default,
+  "" = never start one) */
+extern gchar *config_compositor_command;
 
-/*! The font for the active window's title */
-extern RrFont *config_font_activewindow;
-/*! The font for inactive windows' titles */
-extern RrFont *config_font_inactivewindow;
-/*! The font for menu titles */
-extern RrFont *config_font_menutitle;
-/*! The font for menu items */
-extern RrFont *config_font_menuitem;
-/*! The font for on-screen-displays/popups' active text */
-extern RrFont *config_font_activeosd;
-/*! The font for on-screen-displays/popups' inactive text */
-extern RrFont *config_font_inactiveosd;
+/*! Convert an Openbox titleLayout string ("NLIMC") to GTK syntax */
+gchar *config_title_layout_to_gtk(const gchar *ob);
+
 
 /*! The number of desktops */
 extern guint config_desktops_num;
