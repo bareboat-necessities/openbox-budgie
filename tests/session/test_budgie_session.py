@@ -60,8 +60,11 @@ class BudgieSession(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        # every resource registers its cleanup as soon as it exists; class
+        # cleanups also run when setUpClass fails half way
         os.makedirs(ARTIFACTS, exist_ok=True)
         cls.tmp = tempfile.mkdtemp(prefix="obsession-")
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, ignore_errors=True)
         home = os.path.join(cls.tmp, "home")
         runtime = os.path.join(cls.tmp, "runtime")
         os.makedirs(home)
@@ -77,75 +80,95 @@ class BudgieSession(unittest.TestCase):
             "LANG": "C.UTF-8",
             "NO_AT_BRIDGE": "1",
         }
-        cls.logs = []
+        cls.env = env
         # budgie-session needs a system bus (it aborts without one).  Test
         # systems such as containers may not run one; start it (the test
         # runs as root, see debian/tests/control) and stop it afterwards.
-        cls.system_bus = None
         if not os.path.exists("/run/dbus/system_bus_socket"):
             os.makedirs("/run/dbus", exist_ok=True)
-            cls.system_bus = subprocess.Popen(
+            system_bus = subprocess.Popen(
                 ["dbus-daemon", "--system", "--nofork", "--nopidfile"])
+            cls.addClassCleanup(cls.stop_system_bus, system_bus)
             wait_for(lambda: os.path.exists("/run/dbus/system_bus_socket"),
                      10, "the system bus")
+
+        xlog = cls.log("xvfb.log")
         r, w = os.pipe()
-        xlog = open(os.path.join(ARTIFACTS, "xvfb.log"), "ab")
-        cls.logs.append(xlog)
         cls.xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen",
                                      "0", "1280x800x24", "-nolisten", "tcp"],
                                     pass_fds=(w,), stdout=xlog,
                                     stderr=subprocess.STDOUT)
         os.close(w)
-        num = b""
-        while not num.endswith(b"\n"):
-            c = os.read(r, 1)
-            if not c:
-                raise RuntimeError("Xvfb did not start")
-            num += c
-        os.close(r)
+        cls.addClassCleanup(cls.stop_process, cls.xvfb)
+        try:
+            num = b""
+            while not num.endswith(b"\n"):
+                c = os.read(r, 1)
+                if not c:
+                    raise RuntimeError("Xvfb did not start")
+                num += c
+        finally:
+            os.close(r)
         env["DISPLAY"] = ":" + num.decode().strip()
+
         bus = subprocess.run(["dbus-daemon", "--session", "--fork",
                               "--print-address=1", "--print-pid=1"],
                              env=env, capture_output=True, text=True,
-                             check=True)
+                             check=True, timeout=30)
         addr, pid = bus.stdout.split()[:2]
         env["DBUS_SESSION_BUS_ADDRESS"] = addr
-        cls.bus_pid = int(pid)
-        cls.env = env
+        cls.addClassCleanup(cls.kill_pid, int(pid))
 
-        slog = open(os.path.join(ARTIFACTS, "session.log"), "ab")
-        cls.logs.append(slog)
+        slog = cls.log("session.log")
         cls.session = subprocess.Popen(["openbox-budgie-session"], env=env,
                                        stdout=slog, stderr=subprocess.STDOUT,
                                        start_new_session=True)
+        cls.addClassCleanup(cls.stop_session)
+        cls.addClassCleanup(cls.shot, "final")
         cls.d = display.Display(env["DISPLAY"])
+        cls.addClassCleanup(cls.d.close)
         cls.root = cls.d.screen().root
 
     @classmethod
-    def tearDownClass(cls):
-        cls.shot("final")
+    def log(cls, name):
+        f = open(os.path.join(ARTIFACTS, name), "ab")
+        cls.addClassCleanup(f.close)
+        return f
+
+    @staticmethod
+    def stop_process(p):
+        if p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait(10)
+
+    @staticmethod
+    def kill_pid(pid):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    @classmethod
+    def stop_system_bus(cls, p):
+        cls.stop_process(p)
+        try:
+            os.unlink("/run/dbus/system_bus_socket")
+        except FileNotFoundError:
+            pass
+
+    @classmethod
+    def stop_session(cls):
         if cls.session.poll() is None:
             os.killpg(cls.session.pid, signal.SIGTERM)
             try:
                 cls.session.wait(10)
             except subprocess.TimeoutExpired:
                 os.killpg(cls.session.pid, signal.SIGKILL)
-        try:
-            os.kill(cls.bus_pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        cls.xvfb.terminate()
-        cls.xvfb.wait(10)
-        if cls.system_bus is not None:
-            cls.system_bus.terminate()
-            cls.system_bus.wait(10)
-            try:
-                os.unlink("/run/dbus/system_bus_socket")
-            except FileNotFoundError:
-                pass
-        for f in cls.logs:
-            f.close()
-        shutil.rmtree(cls.tmp, ignore_errors=True)
+                cls.session.wait(10)
 
     @classmethod
     def shot(cls, tag):
@@ -243,11 +266,13 @@ class BudgieSession(unittest.TestCase):
 
     def test_9_logout(self):
         # the session ends cleanly and takes the window manager with it
-        self.run_(["gdbus", "call", "--session", "--dest",
-                   "org.gnome.SessionManager", "--object-path",
-                   "/org/gnome/SessionManager", "--method",
-                   "org.gnome.SessionManager.Logout", "1"])
-        self.session.wait(60)
+        r = self.run_(["gdbus", "call", "--session", "--dest",
+                       "org.gnome.SessionManager", "--object-path",
+                       "/org/gnome/SessionManager", "--method",
+                       "org.gnome.SessionManager.Logout", "1"])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # 1 = no confirmation; budgie-session exits successfully
+        self.assertEqual(self.session.wait(60), 0, "the session failed")
         wait_for(lambda: not live_processes("openbox-budgie"), 30,
                  "the window manager to exit")
 
