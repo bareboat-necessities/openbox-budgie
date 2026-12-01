@@ -1,3 +1,18 @@
+openbox-budgie (0.1.3-1) trixie; urgency=medium
+
+  * Title bars, menus and popups follow Budgie's dark theme switch
+    (org.gnome.desktop.interface color-scheme), as stock Budgie's window
+    manager does; they stayed light while the panel and libadwaita
+    applications were dark.
+  * The desktop background is Budgie's (picture-uri, which Budgie points at
+    its own wallpaper) like budgie-wm; picture-uri-dark, which Budgie leaves
+    at GNOME's often missing default, made it fall back to blue.
+  * Frames without an ARGB visual (OPENBOX_BUDGIE_NO_ARGB=1) no longer
+    reserve transparent shadow margins under a compositor.
+  * Document LightDM automatic login with the openbox-budgie session.
+
+ -- Openbox Budgie maintainers <openbox-budgie@users.noreply.github.com>  Tue, 01 Dec 2026 21:32:00 +0000
+
 openbox-budgie (0.1.2-1) trixie; urgency=medium
 
   * Use about 50 MB less memory (83 -> 33 MB RSS standalone, 124 -> 34 MB

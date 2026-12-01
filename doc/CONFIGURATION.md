@@ -54,6 +54,7 @@ are read:
 | Button layout | `org.gnome.desktop.wm.preferences button-layout` | `<titleLayout>`/`<buttonLayout>`, else GTK `gtk-decoration-layout` |
 | Title font | `org.gnome.desktop.wm.preferences titlebar-font`, `titlebar-uses-system-font` | `<font place="ActiveWindow">`, else GTK theme |
 | GTK theme, dark preference, font, DPI, scale | XSETTINGS from gnome-settings-daemon | XSETTINGS / `settings.ini` |
+| Dark title bars, menus and popups | `org.gnome.desktop.interface color-scheme` = `prefer-dark` (Budgie's "Dark theme" switch) | XSETTINGS `Gtk/ApplicationPreferDarkTheme` |
 | UI scale | `org.gnome.desktop.interface scaling-factor` | GDK's scale |
 | Focus model | `org.gnome.desktop.wm.preferences focus-mode` (click / sloppy / mouse), `auto-raise`, `auto-raise-delay` | `<focus>` |
 | Center new windows | `org.gnome.mutter center-new-windows` | `<placement>` |
@@ -65,7 +66,7 @@ are read:
 | Overlay key | `org.gnome.mutter overlay-key` | not used |
 | Alt+Tab scope | `com.solus-project.budgie-wm show-all-windows-tabswitcher` | `NextWindow <allDesktops>` |
 | Keyboard layouts | `org.gnome.desktop.input-sources` | not managed |
-| Wallpaper | `org.gnome.desktop.background` | not managed |
+| Wallpaper | `org.gnome.desktop.background` `picture-uri`, `picture-options`, colours (Budgie points `picture-uri` at its own wallpaper; `picture-uri-dark` is not used, as in stock Budgie) | not managed |
 
 Budgie Desktop Settings controls with no effect: `enable-unredirect`
 (compositor-specific; picom decides), `org.gnome.mutter dynamic-workspaces`

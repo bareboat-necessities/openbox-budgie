@@ -10,6 +10,21 @@
 * `openbox-budgie --version` shows the build, the upstream base and the
   decoration backend.
 
+## Blank screen after login (automatic login)
+
+LightDM's automatic login starts the session named by `autologin-session`
+in `/etc/lightdm/lightdm.conf` (or `/etc/lightdm/lightdm.conf.d/*.conf`).
+If that session's file is gone, typically `openbox` after removing Debian's
+`openbox` package, nothing starts.  From a text console (Ctrl+Alt+F2) or
+SSH:
+
+    grep -rn "session" /etc/lightdm/lightdm.conf /etc/lightdm/lightdm.conf.d/ | grep -v ":#"
+    ls /usr/share/xsessions/
+
+and set `autologin-session=openbox-budgie` (and `user-session=openbox-budgie`)
+in `[Seat:*]`, then `sudo systemctl restart lightdm`.  See the README's
+"Automatic login" section.
+
 ## The session does not start / falls back
 
 * Check that `budgie-core`, `budgie-session` and `gnome-settings-daemon` are
@@ -38,7 +53,12 @@ with:
 ## Themes and decorations
 
 * Decorations follow the GTK theme set in Budgie Desktop Settings (via
-  gnome-settings-daemon's XSETTINGS).  Standalone, run an XSETTINGS daemon
+  gnome-settings-daemon's XSETTINGS) and, like stock Budgie's window
+  manager, Budgie's "Dark theme" switch (`org.gnome.desktop.interface
+  color-scheme`): with `prefer-dark` title bars, menus and popups use the
+  theme's dark variant.  GTK 3 applications that draw their own title bars
+  follow only the GTK theme (as in stock Budgie); libadwaita applications
+  follow `color-scheme`.  Standalone, run an XSETTINGS daemon
   (e.g. `xsettingsd`) or set `gtk-theme-name` in `~/.config/gtk-3.0/settings.ini`.
 * Show what a theme gives the window manager:
 

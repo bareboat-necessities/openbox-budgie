@@ -111,11 +111,23 @@ input settings stay with gnome-settings-daemon.
 
 ## Desktop background
 
-budgie-wm drew the wallpaper.  Openbox Budgie draws
-`org.gnome.desktop.background` into the root window pixmap
-(`_XROOTPMAP_ID`) per monitor, including `picture-uri-dark` with
-`color-scheme=prefer-dark`.  budgie-desktop-view (desktop icons) is a
-separate package and was not validated.
+budgie-wm drew the wallpaper.  Openbox Budgie draws it the same way into
+the root window pixmap (`_XROOTPMAP_ID`), per monitor: `picture-uri` (which
+Budgie's GSettings override points at `/usr/share/backgrounds/budgie/default.jpg`)
+with `picture-options` over the primary/secondary colour and shading;
+GNOME slideshow `.xml` files and a missing picture leave the colours.
+`picture-uri-dark` is not used, as in stock Budgie (Budgie's dark theme sets
+`color-scheme=prefer-dark` but leaves `picture-uri-dark` at GNOME's default).
+budgie-desktop-view (desktop icons) is a separate package and was not
+validated.
+
+## Dark style
+
+Budgie's "Dark theme" switch makes budgie-daemon set
+`org.gnome.desktop.interface color-scheme` to `prefer-dark`.  Stock Budgie's
+window manager then draws title bars in the GTK theme's dark variant (as
+mutter does), and Budgie's own components prefer the dark variant.
+Openbox Budgie does the same for its title bars, menus and popups.
 
 ## Third-party applets and previews
 
