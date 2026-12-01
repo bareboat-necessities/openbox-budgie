@@ -1,6 +1,11 @@
 /* Unit tests for the org.gnome.Mutter.DisplayConfig model: state
    serialization (as budgie-control-center parses it) and validation of
    ApplyMonitorsConfig requests. */
+/* Release builds define G_DISABLE_ASSERT (m4/openbox.m4), which would make
+   the GLib test macros no-ops; the tests always need them. */
+#undef G_DISABLE_ASSERT
+#undef NDEBUG
+
 #include "openbox/budgie/displaymodel.h"
 #include <glib.h>
 #include <string.h>

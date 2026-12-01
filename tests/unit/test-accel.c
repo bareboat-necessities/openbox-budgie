@@ -1,4 +1,9 @@
 /* Unit tests for GTK accelerator -> Openbox key binding conversion */
+/* Release builds define G_DISABLE_ASSERT (m4/openbox.m4), which would make
+   the GLib test macros no-ops; the tests always need them. */
+#undef G_DISABLE_ASSERT
+#undef NDEBUG
+
 #include "openbox/accel.h"
 #include <glib.h>
 

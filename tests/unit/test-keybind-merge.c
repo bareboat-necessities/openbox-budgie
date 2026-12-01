@@ -1,5 +1,10 @@
 /* Unit tests for key ownership between Budgie settings, rc.xml and
    runtime accelerators (org.gnome.Shell GrabAccelerator semantics). */
+/* Release builds define G_DISABLE_ASSERT (m4/openbox.m4), which would make
+   the GLib test macros no-ops; the tests always need them. */
+#undef G_DISABLE_ASSERT
+#undef NDEBUG
+
 #include "openbox/budgie/keymerge.h"
 #include "openbox/accel.h"
 #include <glib.h>
