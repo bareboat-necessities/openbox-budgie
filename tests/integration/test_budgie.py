@@ -378,5 +378,59 @@ class BudgieBackgroundAndMemory(SessionTest):
                          "a shared memory segment was left mapped")
 
 
+
+class BudgieScreenshotScaled(SessionTest):
+    budgie = True
+
+    def test_screenshots_at_scale_2(self):
+        # GDK works in logical pixels at scale 2, X in physical ones: a
+        # full screenshot is the whole screen and a window screenshot the
+        # window's physical size
+        from test_decor import XSettings
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        s = self.s
+        w = s.create_window("scaled shot", 320, 200)
+        top = s.extents(w)[2]
+        xs = XSettings(s)
+        xs.set("Gdk/WindowScalingFactor", "2")
+        wait_for(lambda: s.extents(w)[2] >= 2 * top - 4,
+                 what="the window manager at scale 2")
+        sw = s.d.screen().width_in_pixels
+        sh = s.d.screen().height_in_pixels
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "Screenshot", V("(bbs)", False, False, "obtest-s2"),
+                          "(bs)").unpack()
+        self.assertTrue(ok)
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()), (sw, sh))
+        os.unlink(used)
+        s.activate(w)
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "ScreenshotWindow",
+                          V("(bbbs)", False, False, False, "obtest-w2"),
+                          "(bs)").unpack()
+        self.assertTrue(ok)
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()), (320, 200))
+        os.unlink(used)
+        # an area in logical pixels covers twice as many physical ones
+        ok, used = s.call("org.buddiesofbudgie.BudgieScreenshot",
+                          "/org/buddiesofbudgie/Screenshot",
+                          "org.buddiesofbudgie.BudgieScreenshot",
+                          "ScreenshotArea",
+                          V("(iiiibbs)", 10, 10, 100, 50, False, False,
+                            "obtest-a2"), "(bs)").unpack()
+        self.assertTrue(ok)
+        pb = GdkPixbuf.Pixbuf.new_from_file(used)
+        self.assertEqual((pb.get_width(), pb.get_height()), (200, 100))
+        os.unlink(used)
+
+
 if __name__ == "__main__":
     unittest.main()
