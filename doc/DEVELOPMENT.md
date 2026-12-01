@@ -91,15 +91,22 @@ Runs on pull requests, pushes and manual dispatch:
 3. **build-amd64** (`ubuntu-24.04`) and **build-arm64**
    (`ubuntu-24.04-arm`) – native builds in `debian:trixie` containers from
    that same `.dsc`, unit tests during the build, lintian.
-4. **test-amd64/arm64** – a fresh trixie container installs the `.deb`s
-   with apt, runs the smoke and integration tests, checks co-installation
-   with Debian's `openbox`, reinstall, upgrade from the previous build
-   number, remove and purge.
-5. **session** – the real Budgie session test (amd64).
-6. **sanitizer** – ASan/UBSan build with the unit and integration tests.
-7. **artifacts** – per architecture: `.deb`, `.changes`, `.buildinfo`,
+4. **autopkgtest** (amd64, arm64) – a fresh trixie container runs
+   `debian/tests` with autopkgtest's null runner: the built `.deb`s and
+   each test's dependencies are installed with apt, then the smoke test,
+   the integration suite and the real Budgie session test run against the
+   installed packages.
+5. **install** (amd64, arm64) – another fresh container installs an older
+   build, upgrades to this one (user configuration and a modified conffile
+   kept), co-installs Debian's `openbox`, reinstalls, removes and purges.
+6. **sanitizer** – ASan/UBSan build with the unit and integration tests;
+   any sanitizer report fails the job.
+7. **artifacts** – only when everything above passed: per architecture,
+   `.deb`s (including the `all` package), `.changes`, `.buildinfo`, the
    source package, `SHA256SUMS`, `MANIFEST.txt`, build/lintian/test logs,
-   retained 30 days, named `openbox-budgie-<version>-<arch>`.
+   retained 30 days, named `openbox-budgie-<version>-<arch>`.  The
+   intermediate `build-<arch>`, `autopkgtest-<arch>`, `install-test-<arch>`
+   and `sanitizer` artifacts are kept even when a later job fails.
 
 Actions are pinned to commit SHAs, the token is read-only, every job has a
 timeout and older runs of the same branch are cancelled.

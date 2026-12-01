@@ -6,7 +6,7 @@
 |---|---|---|
 | `make check` | obt unit tests; `test-decor` (geometry, hit testing, every frame state, RTL, dark variant, scale, caching against the real libmetacity), `test-accel`, `test-keybind-merge` (one owner per key), `test-displayconfig` (state serialization, validation, apply/revert on a model) | package build (both architectures), sanitizer job |
 | `tests/integration` | the built or installed window manager in a private Xvfb (or Xorg dummy for display tests), D-Bus and dconf | CI test jobs, sanitizer job, autopkgtest `integration` |
-| `tests/session` | the real *Budgie (Openbox Budgie)* session with budgie-session, panel, daemon, gnome-settings-daemon | CI session job, autopkgtest `budgie-session` |
+| `tests/session` | the real *Budgie (Openbox Budgie)* session with budgie-session, panel, daemon, gnome-settings-daemon | autopkgtest `budgie-session` (CI, both architectures) |
 | `debian/tests/smoke` | installed package starts and manages a window | CI test jobs, autopkgtest |
 
 Integration modules:
@@ -33,6 +33,15 @@ Integration modules:
 
 Screenshots and window manager logs from every run are uploaded with the
 CI artifacts (`tests/`).
+
+The session test runs in a container without systemd/logind: it starts a
+private system bus, gnome-settings-daemon's power plugin exits (no logind,
+no upower), and budgie-session therefore shows its "something went wrong"
+dialog for that component.  The test checks the window manager's part: it
+is the session's window manager, budgie-wm is not running, the panel,
+daemon and Raven come up, the panel's work area and workspace requests
+work, gnome-settings-daemon's media keys are grabbed through the window
+manager, and logout ends the window manager.
 
 ## What CI cannot test
 
