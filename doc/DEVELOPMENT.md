@@ -51,7 +51,7 @@ commit before building.
 ## Versions
 
 * `configure.ac` holds the upstream version of the next release
-  (`AC_INIT([openbox-budgie], [0.1.3])`).
+  (`AC_INIT([openbox-budgie], [0.1.4])`).
 * A commit tagged `vX.Y.Z` builds Debian version `X.Y.Z-1`; the tag must
   match `configure.ac`, otherwise the build fails.
 * Any other commit builds `X.Y.Z~git<UTC commit time>.<sha10>-1`, e.g.

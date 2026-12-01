@@ -73,6 +73,30 @@ Budgie Desktop Settings controls with no effect: `enable-unredirect`
 (logged; static workspaces are used).  Notification pausing and night light
 on fullscreen are handled by Budgie itself from the EWMH fullscreen state.
 
+## Per-application rules
+
+Openbox's `<applications>` rules work unchanged, in the Budgie session too.
+For example, to open every resizable window maximized, put this in
+`~/.config/openbox-budgie/rc.xml` (copy `/etc/xdg/openbox-budgie/rc.xml`
+there first if you have no `rc.xml` yet, and replace its example
+`<applications>` section):
+
+```xml
+<applications>
+  <application type="normal">
+    <maximized>yes</maximized>
+  </application>
+</applications>
+```
+
+then run `openbox-budgie --reconfigure`.  Rules apply when a window first
+appears.  `type="normal"` leaves dialogs, utility windows and splash
+screens alone, and windows that cannot be resized (fixed minimum = maximum
+size) are never maximized.  To keep a particular application unmaximized,
+add a later rule for it, e.g.
+`<application class="XTerm"><maximized>no</maximized></application>`
+(later matching rules win; `xprop WM_CLASS` shows a window's class).
+
 ## Budgie actions
 
 Usable in rc.xml in any mode; each falls back when the Budgie component is
