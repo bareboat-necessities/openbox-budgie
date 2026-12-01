@@ -111,7 +111,15 @@ void frame_startup(gboolean reconfig)
 
 gboolean frame_has_alpha(void)
 {
-    return depth == 32;
+    /* an alpha channel is what the colour masks leave of the depth */
+    gulong rgb;
+    gint bits = 0;
+
+    if (!visual) return FALSE;
+    for (rgb = visual->red_mask | visual->green_mask | visual->blue_mask;
+         rgb; rgb >>= 1)
+        bits += rgb & 1;
+    return depth > bits;
 }
 
 void frame_shutdown(gboolean reconfig)

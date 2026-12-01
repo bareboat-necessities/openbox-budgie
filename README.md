@@ -70,8 +70,10 @@ without conflicts and do not change the default session or window manager.
    (LightDM: the session menu; GDM: the gear icon).
 3. Log in.
 
-To go back, choose **Budgie Desktop** on the login screen.  To remove:
-`sudo apt remove openbox-budgie-session openbox-budgie`.
+To go back, choose **Budgie Desktop** on the login screen.  To remove the
+packages, first make sure nothing logs in to the session automatically (with
+LightDM automatic login set `autologin-session=budgie-desktop`, see below),
+then run `sudo apt remove openbox-budgie-session openbox-budgie`.
 
 ### Automatic login (LightDM)
 
