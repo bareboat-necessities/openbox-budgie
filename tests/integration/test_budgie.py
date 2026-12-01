@@ -338,6 +338,18 @@ def mappings(pid):
                 if len(p) == 6]
 
 
+def shm_mappings(pid):
+    """[(pathname, size in kB)] of System V shared memory mappings."""
+    out = []
+    with open("/proc/%d/maps" % pid) as f:
+        for l in f:
+            p = l.split(maxsplit=5)
+            if len(p) == 6 and p[5].startswith("/SYSV"):
+                a, b = (int(x, 16) for x in p[0].split("-"))
+                out.append((p[5].strip(), (b - a) // 1024))
+    return out
+
+
 class BudgieBackgroundAndMemory(SessionTest):
     budgie = True
 
@@ -381,8 +393,12 @@ class BudgieBackgroundAndMemory(SessionTest):
         for lib in ("libGL.so", "libGLX", "libEGL", "libLLVM", "libgallium"):
             self.assertFalse([m for m in maps if lib in m],
                              "%s is mapped into the window manager" % lib)
-        self.assertFalse([m for m in maps if m.startswith("/SYSV")],
-                         "a shared memory segment was left mapped")
+        shm = shm_mappings(s.wm.pid)
+        if shm:
+            log = os.path.join(s.logdir, "wm.log")
+            tail = open(log).read()[-3000:] if os.path.exists(log) else ""
+            self.fail("shared memory left mapped: %s\nwindow manager log:\n%s"
+                      % (shm, tail))
 
 
 

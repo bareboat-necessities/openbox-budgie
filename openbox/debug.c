@@ -136,10 +136,10 @@ static void log_handler(const gchar *log_domain, GLogLevelFlags log_level,
 static void prompt_handler(const gchar *log_domain, GLogLevelFlags log_level,
                            const gchar *message, gpointer data)
 {
+    /* messages shown in a dialog are logged too, so the log is complete */
+    log_handler(log_domain, log_level, message, data);
     if (ob_state() == OB_STATE_RUNNING && allow_prompts)
         prompt_queue = g_list_prepend(prompt_queue, g_strdup(message));
-    else
-        log_handler(log_domain, log_level, message, data);
 }
 
 static inline void log_argv(ObDebugType type,
