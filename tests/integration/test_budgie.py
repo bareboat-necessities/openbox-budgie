@@ -6,6 +6,7 @@ import time
 import unittest
 
 from Xlib import X
+from Xlib.error import BadDrawable, BadPixmap
 
 from obtest import SessionTest, wait_for
 
@@ -322,13 +323,19 @@ def root_pixmap_pixel(s, x, y):
     if not pid:
         return None
     pix = s.d.create_resource_object("pixmap", pid[0])
-    raw = pix.get_image(x, y, 1, 1, X.ZPixmap, 0xffffffff).data
+    try:
+        raw = pix.get_image(x, y, 1, 1, X.ZPixmap, 0xffffffff).data
+    except (BadDrawable, BadPixmap):
+        return None     # replaced by a newer wallpaper meanwhile; retry
     return (raw[2], raw[1], raw[0])
 
 
 def mappings(pid):
+    # the pathname is the sixth field and may contain spaces, e.g.
+    # "/SYSV00000000 (deleted)" for a removed shared memory segment
     with open("/proc/%d/maps" % pid) as f:
-        return [l.split()[-1] for l in f if len(l.split()) >= 6]
+        return [p[5].strip() for p in (l.split(maxsplit=5) for l in f)
+                if len(p) == 6]
 
 
 class BudgieBackgroundAndMemory(SessionTest):
