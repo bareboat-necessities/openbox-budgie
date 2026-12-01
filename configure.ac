@@ -147,7 +147,8 @@ AC_SUBST(METACITY_CFLAGS)
 AC_SUBST(METACITY_LIBS)
 
 dnl XFixes: compositing-manager selection tracking.  Xext: DPMS.
-PKG_CHECK_MODULES([XFIXES], [xfixes >= 4.0 xext])
+dnl XRender: whether the frame visual has an alpha channel.
+PKG_CHECK_MODULES([XFIXES], [xfixes >= 4.0 xext xrender])
 AC_SUBST(XFIXES_CFLAGS)
 AC_SUBST(XFIXES_LIBS)
 

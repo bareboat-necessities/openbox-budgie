@@ -53,6 +53,7 @@
 #include <string.h>
 #include <math.h>
 #include <cairo.h>
+#include <X11/extensions/Xrender.h>
 #include <X11/Xutil.h>
 #ifdef SHAPE
 #include <X11/extensions/shape.h>
@@ -111,15 +112,13 @@ void frame_startup(gboolean reconfig)
 
 gboolean frame_has_alpha(void)
 {
-    /* an alpha channel is what the colour masks leave of the depth */
-    gulong rgb;
-    gint bits = 0;
+    /* the visual's picture format says whether it has an alpha channel;
+       depth or unused colour bits do not (indexed visuals have no masks) */
+    XRenderPictFormat *f;
 
     if (!visual) return FALSE;
-    for (rgb = visual->red_mask | visual->green_mask | visual->blue_mask;
-         rgb; rgb >>= 1)
-        bits += rgb & 1;
-    return depth > bits;
+    f = XRenderFindVisualFormat(obt_display, visual);
+    return f && f->type == PictTypeDirect && f->direct.alphaMask != 0;
 }
 
 void frame_shutdown(gboolean reconfig)
