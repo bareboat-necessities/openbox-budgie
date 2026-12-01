@@ -7,6 +7,7 @@ import unittest
 
 from Xlib import X, Xatom
 
+import obtest
 from obtest import SessionTest, wait_for
 
 
@@ -198,6 +199,44 @@ class WindowManagement(SessionTest):
         self.assertEqual(s.extents(w), [0, 0, 0, 0])
         frame = s.frame_of(w)
         self.assertEqual(s.root_geometry(frame)[2:], (300, 200))
+
+
+
+class MaximizeRule(SessionTest):
+    """<applications> rule maximizing normal windows: resizable windows open
+    maximized; fixed-size windows and dialogs are left alone, and their
+    state says so."""
+    rc = obtest.TEST_RC.replace("</openbox_config>", """
+<applications>
+  <application type="normal">
+    <maximized>yes</maximized>
+  </application>
+</applications>
+</openbox_config>""")
+
+    def test_resizable_windows_open_maximized(self):
+        from Xlib import Xutil
+        s = self.s
+        normal = s.create_window("resizable", 400, 300)
+        fixed = s.create_window("fixed", 400, 300, map=False)
+        fixed.set_wm_normal_hints(flags=Xutil.PMinSize | Xutil.PMaxSize,
+                                  min_width=400, min_height=300,
+                                  max_width=400, max_height=300)
+        fixed.map()
+        s.d.sync()
+        s.wait_managed(fixed)
+        dialog = s.create_window("dialog", 300, 200, transient=normal)
+        s.settle(0.5)
+        maxed = {"_NET_WM_STATE_MAXIMIZED_VERT",
+                 "_NET_WM_STATE_MAXIMIZED_HORZ"}
+        self.assertTrue(maxed <= s.net_state(normal))
+        wx, wy, ww, wh = s.workarea()
+        self.assertEqual(s.root_geometry(s.frame_of(normal))[2], ww)
+        self.assertFalse(maxed & s.net_state(fixed),
+                         "a window that cannot be resized claims to be "
+                         "maximized")
+        self.assertEqual(s.root_geometry(fixed)[2:], (400, 300))
+        self.assertFalse(maxed & s.net_state(dialog))
 
 
 if __name__ == "__main__":

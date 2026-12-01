@@ -2993,6 +2993,12 @@ static void client_apply_startup_state(ObClient *self,
     self->area = oldarea;
     client_configure(self, x, y, w, h, FALSE, TRUE, FALSE);
 
+    /* The state hints were published before the states were applied (from
+       the requested values, e.g. a per-application <maximized> rule); a
+       state that could not be applied (maximizing a window that cannot be
+       resized) must not stay advertised. */
+    client_change_state(self);
+
     /* nothing to do for the other states:
        skip_taskbar
        skip_pager
