@@ -6,7 +6,7 @@ area, and the GTK window menu request works."""
 import time
 import unittest
 
-from Xlib import X
+from Xlib import X, error as Xerror
 
 from obtest import SessionTest, wait_for
 
@@ -122,8 +122,13 @@ class ToolkitClients(SessionTest):
         wait_for(menu_has_keyboard_grab, what="the menu's keyboard grab")
         s.screenshot("window-menu")
         s.xdotool("key", "Escape")
-        wait_for(lambda: menu.get_attributes().map_state != X.IsViewable,
-                 what="menu to close")
+        def menu_closed():
+            # GTK may unmap the menu window or destroy it
+            try:
+                return menu.get_attributes().map_state != X.IsViewable
+            except Xerror.BadWindow:
+                return True
+        wait_for(menu_closed, what="menu to close")
         # no grab is left behind
         r = s.root.grab_pointer(False, X.ButtonPressMask, X.GrabModeAsync,
                                 X.GrabModeAsync, X.NONE, X.NONE,
