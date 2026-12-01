@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Openbox Budgie Window Manager
+Comment=The window manager of the Openbox Budgie session
+Exec=@bindir@/openbox-budgie --budgie
+TryExec=@bindir@/openbox-budgie
+NoDisplay=true
+X-GNOME-WMName=Openbox Budgie
+X-GNOME-Autostart-Phase=WindowManager
+X-GNOME-Provides=windowmanager
+X-GNOME-Autostart-Notify=true
+X-GNOME-AutoRestart=false
+OnlyShowIn=Budgie;

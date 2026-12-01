@@ -1,0 +1,30 @@
+#!/bin/sh
+# Start a Budgie session with Openbox Budgie as its window manager.
+#
+# This is what the "Budgie (Openbox Budgie)" login session runs.  The
+# session definition (org.openbox_budgie.BudgieSession.session) lists the
+# same components as Budgie's own session, except that
+# org.openbox_budgie.WindowManager replaces budgie-wm.
+
+if [ "$1" = "--version" ]; then
+    echo "openbox-budgie-session @version@"
+    exit 0
+fi
+
+if ! command -v budgie-session >/dev/null 2>&1; then
+    echo "openbox-budgie-session: budgie-session is not installed" >&2
+    exit 1
+fi
+
+# Budgie components and GNOME settings use the desktop name for their
+# defaults (OnlyShowIn=Budgie, gsettings vendor overrides for Budgie).
+if [ -z "$XDG_CURRENT_DESKTOP" ]; then
+    XDG_CURRENT_DESKTOP=Budgie:GNOME
+    export XDG_CURRENT_DESKTOP
+fi
+
+# Lets openbox-budgie and scripts tell which Budgie session this is
+OPENBOX_BUDGIE_SESSION=1
+export OPENBOX_BUDGIE_SESSION
+
+exec budgie-session --builtin --session=org.openbox_budgie.BudgieSession "$@"

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Compositing manager helper for the Openbox Budgie session.
+#
+# openbox-budgie starts this in Budgie mode when no compositing manager is
+# running (see <compositor> in rc.xml).  It runs picom with the shipped
+# configuration, which avoids double shadows: windows that draw their own
+# shadow (GTK client-side decorations and Openbox Budgie frames drawn with
+# GTK theme shadows) are excluded.  Without picom it exits quietly and the
+# session stays uncomposited, which Openbox Budgie handles.
+
+command -v picom >/dev/null 2>&1 || exit 0
+
+for conf in "${XDG_CONFIG_HOME:-$HOME/.config}/openbox-budgie/picom.conf" \
+            /etc/xdg/openbox-budgie/picom.conf; do
+    if [ -r "$conf" ]; then
+        exec picom --config "$conf"
+    fi
+done
+exec picom

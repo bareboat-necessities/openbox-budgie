@@ -1,6 +1,17 @@
 #ifndef ob__version_h
 #define ob__version_h
 
+/* Openbox Budgie's own version */
 #define OPENBOX_VERSION "@OB_VERSION@"
+
+/* The name reported to clients (_NET_WM_NAME on the supporting window) */
+#define OB_WM_NAME "Openbox Budgie"
+
+/* The Openbox release and upstream commit this fork is based on */
+#define OB_UPSTREAM_VERSION "@OB_UPSTREAM_VERSION@"
+#define OB_UPSTREAM_COMMIT "@OB_UPSTREAM_COMMIT@"
+
+/* Optional build identification (fork commit / package version) */
+#define OB_BUILD_ID "@OB_BUILD_ID@"
 
 #endif

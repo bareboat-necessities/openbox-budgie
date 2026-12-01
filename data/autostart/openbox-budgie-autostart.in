@@ -1,0 +1,31 @@
+#!/bin/sh
+# Autostart for standalone use of Openbox Budgie, e.g. from ~/.xinitrc:
+#
+#     exec openbox-budgie --startup @helperdir@/openbox-budgie-autostart
+#
+# Do not use this in the Budgie session: budgie-session already starts
+# XDG autostart programs.
+
+GLOBALAUTOSTART="@rcdir@/autostart"
+AUTOSTART="${XDG_CONFIG_HOME:-"$HOME/.config"}/openbox-budgie/autostart"
+
+# Run the global autostart script
+if test -f "$GLOBALAUTOSTART"; then
+    sh "$GLOBALAUTOSTART"
+elif test -f "$GLOBALAUTOSTART.sh"; then
+    sh "$GLOBALAUTOSTART.sh"
+fi
+
+# Run the user autostart script
+if test -f "$AUTOSTART"; then
+    sh "$AUTOSTART"
+elif test -f "$AUTOSTART.sh"; then
+    sh "$AUTOSTART.sh"
+fi
+
+# Run the XDG autostart entries (/etc/xdg/autostart, ~/.config/autostart).
+# This requires PyXDG (python3-xdg).
+if command -v python3 >/dev/null 2>&1 && \
+   python3 -c 'import xdg' >/dev/null 2>&1; then
+    @helperdir@/openbox-budgie-xdg-autostart OPENBOX "$@"
+fi

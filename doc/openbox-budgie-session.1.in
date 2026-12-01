@@ -1,0 +1,21 @@
+.TH OPENBOX-BUDGIE-SESSION 1 "2026" "Openbox Budgie @version@" "User Commands"
+.SH NAME
+openbox-budgie-session \- start a Budgie session using Openbox Budgie
+.SH SYNOPSIS
+.B openbox-budgie-session
+.SH DESCRIPTION
+.B openbox-budgie-session
+is run by the display manager for the
+.B Budgie (Openbox Budgie)
+login session.  It starts
+.B budgie-session
+with the org.openbox_budgie.BudgieSession session, which contains Budgie's
+usual components (panel, daemon, power dialog, polkit agent and
+gnome-settings-daemon) with
+.BR openbox-budgie (1)
+as the window manager instead of budgie-wm.
+.PP
+The stock "Budgie Desktop" session is not changed; choose it on the login
+screen to return to budgie-wm.
+.SH SEE ALSO
+.BR openbox-budgie (1)

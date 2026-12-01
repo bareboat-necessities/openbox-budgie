@@ -49,75 +49,38 @@
 </placement>
 
 <theme>
-  <name>Clearlooks</name>
-  <titleLayout>NLIMC</titleLayout>
   <!--
-      available characters are NDSLIMC, each can occur at most once.
-      N: window icon
-      L: window label (AKA title).
-      I: iconify
-      M: maximize
-      C: close
-      S: shade (roll up/down)
-      D: omnipresent (on all desktops).
+      Openbox Budgie draws window decorations, menus, prompts and popups
+      with GTK 3, using the active GTK theme (and its dark variant when an
+      application requests it).  Openbox themes and <name> are not used.
+
+      Button layout: in the Budgie session it follows
+      org.gnome.desktop.wm.preferences button-layout (Budgie Desktop
+      Settings).  Standalone, it follows GTK's gtk-decoration-layout unless
+      one of these is given:
+        <titleLayout>NLIMC</titleLayout>   Openbox letters: N icon/menu,
+                                           L title, I iconify, M maximize,
+                                           C close (S and D have no GTK
+                                           button and are ignored)
+        <buttonLayout>menu:minimize,maximize,close</buttonLayout>
+
+      Title font: the GTK theme's, or in the Budgie session
+      org.gnome.desktop.wm.preferences titlebar-font; standalone it can be
+      set with <font place="ActiveWindow"> (name/size/weight/slant or a
+      Pango <description>).
   -->
-  <keepBorder>yes</keepBorder>
   <animateIconify>yes</animateIconify>
-  <font place="ActiveWindow">
-    <name>sans</name>
-    <size>8</size>
-    <!-- font size in points -->
-    <weight>bold</weight>
-    <!-- 'bold' or 'normal' -->
-    <slant>normal</slant>
-    <!-- 'italic' or 'normal' -->
-  </font>
-  <font place="InactiveWindow">
-    <name>sans</name>
-    <size>8</size>
-    <!-- font size in points -->
-    <weight>bold</weight>
-    <!-- 'bold' or 'normal' -->
-    <slant>normal</slant>
-    <!-- 'italic' or 'normal' -->
-  </font>
-  <font place="MenuHeader">
-    <name>sans</name>
-    <size>9</size>
-    <!-- font size in points -->
-    <weight>normal</weight>
-    <!-- 'bold' or 'normal' -->
-    <slant>normal</slant>
-    <!-- 'italic' or 'normal' -->
-  </font>
-  <font place="MenuItem">
-    <name>sans</name>
-    <size>9</size>
-    <!-- font size in points -->
-    <weight>normal</weight>
-    <!-- 'bold' or 'normal' -->
-    <slant>normal</slant>
-    <!-- 'italic' or 'normal' -->
-  </font>
-  <font place="ActiveOnScreenDisplay">
-    <name>sans</name>
-    <size>9</size>
-    <!-- font size in points -->
-    <weight>bold</weight>
-    <!-- 'bold' or 'normal' -->
-    <slant>normal</slant>
-    <!-- 'italic' or 'normal' -->
-  </font>
-  <font place="InactiveOnScreenDisplay">
-    <name>sans</name>
-    <size>9</size>
-    <!-- font size in points -->
-    <weight>bold</weight>
-    <!-- 'bold' or 'normal' -->
-    <slant>normal</slant>
-    <!-- 'italic' or 'normal' -->
-  </font>
+  <!-- minimum left/right/bottom border (pixels) when no compositing
+       manager provides invisible resize borders -->
+  <minBorder>4</minBorder>
 </theme>
+
+<compositor>
+  <!-- In the Budgie session the window manager starts this compositing
+       manager helper when no compositor is running, and stops it on exit.
+       Leave empty to never start one. -->
+  <command>openbox-budgie-compositor</command>
+</compositor>
 
 <desktops>
   <!-- this stuff is only used at startup, pagers allow you to change them
@@ -143,6 +106,10 @@
 
 <resize>
   <drawContents>yes</drawContents>
+  <!-- drop windows on the left/right monitor edge to tile them, on the top
+       edge to maximize them (the Budgie session uses
+       org.gnome.mutter edge-tiling instead) -->
+  <edgeTiling>yes</edgeTiling>
   <popupShow>Nonpixel</popupShow>
   <!-- 'Always', 'Never', or 'Nonpixel' (xterms and such) -->
   <popupPosition>Center</popupPosition>
@@ -243,7 +210,7 @@
     <action name="FocusFallback"/>
   </keybind>
   <keybind key="A-space">
-    <action name="ShowMenu"><menu>client-menu</menu></action>
+    <action name="BudgieWindowMenu"/>
   </keybind>
 
   <!-- Keybindings for window switching -->
@@ -416,7 +383,7 @@
     <mousebind button="Right" action="Press">
       <action name="Focus"/>
       <action name="Raise"/>
-      <action name="ShowMenu"><menu>client-menu</menu></action>
+      <action name="BudgieWindowMenu"/>
     </mousebind>
   </context>
 
@@ -446,7 +413,7 @@
     <mousebind button="Right" action="Press">
       <action name="Focus"/>
       <action name="Raise"/>
-      <action name="ShowMenu"><menu>client-menu</menu></action>
+      <action name="BudgieWindowMenu"/>
     </mousebind>
   </context>
 
@@ -481,12 +448,12 @@
       <action name="Focus"/>
       <action name="Raise"/>
       <action name="Unshade"/>
-      <action name="ShowMenu"><menu>client-menu</menu></action>
+      <action name="BudgieWindowMenu"/>
     </mousebind>
     <mousebind button="Right" action="Press">
       <action name="Focus"/>
       <action name="Raise"/>
-      <action name="ShowMenu"><menu>client-menu</menu></action>
+      <action name="BudgieWindowMenu"/>
     </mousebind>
   </context>
 
@@ -596,7 +563,8 @@
       <action name="ShowMenu"><menu>client-list-combined-menu</menu></action>
     </mousebind> 
     <mousebind button="Right" action="Press">
-      <action name="ShowMenu"><menu>root-menu</menu></action>
+      <!-- Budgie's desktop menu in the Budgie session, else root-menu -->
+      <action name="BudgieDesktopMenu"/>
     </mousebind>
   </context>
 

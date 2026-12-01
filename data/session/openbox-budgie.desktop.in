@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Budgie (Openbox Budgie)
+Comment=The Budgie desktop with the Openbox Budgie window manager
+Exec=@bindir@/openbox-budgie-session
+TryExec=@bindir@/openbox-budgie-session
+Icon=
+Type=Application
+DesktopNames=Budgie;GNOME
