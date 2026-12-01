@@ -1,3 +1,18 @@
+openbox-budgie (0.1.2-1) trixie; urgency=medium
+
+  * Use about 50 MB less memory (83 -> 33 MB RSS standalone, 124 -> 34 MB
+    in the Budgie session):
+    - GTK is initialised without OpenGL; GDK's GLX setup mapped Mesa and
+      LLVM although the window manager draws nothing with GL.
+    - The wallpaper is drawn in client memory and uploaded once, and
+      screenshots are read with XGetImage, so no MIT-SHM pools stay
+      allocated.
+    - Large temporary buffers are always returned to the system.
+    - The X input method and the OSD popups are created only when
+      needed.
+
+ -- Openbox Budgie maintainers <openbox-budgie@users.noreply.github.com>  Tue, 01 Dec 2026 18:49:16 +0000
+
 openbox-budgie (0.1.1-1) trixie; urgency=medium
 
   * Shortcuts given as raw keycodes (e.g. <Super>0x09) work again in
