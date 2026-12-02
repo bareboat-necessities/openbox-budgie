@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 import debian_release as release
@@ -51,7 +52,7 @@ class FakeGitHub:
             raise release.GitHubError("asset exists", status=422)
         interrupted_starter = self.starter_upload == name
         contents = path.read_bytes() if not interrupted_starter else b""
-        asset = {"id": asset_id, "name": actual_name, "label": name,
+        asset = {"id": asset_id, "name": actual_name, "label": release.LABEL_PREFIX + name,
                  "size": len(contents), "state": "starter" if interrupted_starter else "uploaded"}
         if self.api_digest:
             asset["digest"] = "sha256:" + hashlib.sha256(contents).hexdigest()
@@ -241,7 +242,6 @@ class PublisherTests(unittest.TestCase):
                          {name for name in api.uploaded if "-dbgsym" not in name and name.endswith(".deb")})
         self.assertTrue(all("+" not in item["asset"] and "+" in item["version"] for item in uploaded_packages))
         self.assertTrue(all(item["version"].endswith("+202612021936") for item in uploaded_packages))
-        self.assertTrue(all(not asset["label"].startswith("debian-release:") for asset in api.uploaded.values()))
         checksums = api.contents[api.uploaded[release.CHECKSUMS]["id"]].decode()
         self.assertEqual({line.split("  ", 1)[1] for line in checksums.splitlines()},
                          api.uploaded.keys() - {release.CHECKSUMS})
@@ -294,7 +294,6 @@ class PublisherTests(unittest.TestCase):
         api.api_digest = True
         name = "example_misleading_bookworm+amd64.deb"
         asset = api.upload(7, name, self.staged / name)
-        asset["label"] = release.LEGACY_LABEL_PREFIX + name
         api.starter_upload = release.MANIFEST
         api.events.clear()
         self.assertTrue(release.recovery_needed(api, self.flags.tag))
@@ -333,6 +332,18 @@ class PublisherTests(unittest.TestCase):
             release.publish(self.publish_args, api)
         self.assertTrue(api.release["draft"])
         self.assertEqual(len(api.uploaded), 0)
+
+    def test_upload_keeps_prefix_in_display_label_only(self):
+        api = release.GitHub(self.marker["url"], "fixture-token")
+        name = "example_1.0.0-1+deb12u1+202612021936_amd64.deb"
+        with patch.object(api, "_json") as request:
+            api.upload(7, name, self.notes)
+        method, endpoint = request.call_args.args
+        self.assertEqual(method, "POST")
+        self.assertEqual(parse_qs(urlsplit(endpoint).query), {
+            "name": [name],
+            "label": [f"debian-release:{name}"],
+        })
 
     def test_asset_redirect_drops_credentials_and_rejects_other_hosts(self):
         handler = release.GitHubAssetRedirect()
