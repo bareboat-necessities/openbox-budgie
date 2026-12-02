@@ -26,6 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           [ "$GITHUB_REF_NAME" = "$(scripts/ci.sh release-tag)" ]
+          python3 scripts/debian_release.py verify-marker embarcos-pkg.json \
+            --repository "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME"
           [ "$(dpkg-parsechangelog -S Version)" = "$(scripts/ci.sh version --base)" ]
           [ "$(dpkg-parsechangelog -S Distribution)" = 'bookworm trixie' ]
           base="$(scripts/ci.sh version --base)"
@@ -71,4 +73,5 @@ jobs:
           NOTES
           python3 scripts/debian_release.py publish staged \
             --title "Openbox Budgie ${GITHUB_REF_NAME#v}" --notes-file notes.md \
-            --spec embarcos-pkg.json
+            --require-package openbox-budgie --require-package openbox-budgie-session \
+            --marker embarcos-pkg.json

@@ -1,11 +1,6 @@
 {
-  "schema": 1,
-  "repository": "https://github.com/bareboat-necessities/openbox-budgie",
-  "manifest": "debian-packages.json",
-  "suites": ["bookworm", "trixie"],
-  "architectures": ["amd64", "arm64", "armhf"],
-  "packages": {
-    "openbox-budgie": "any",
-    "openbox-budgie-session": "all"
-  }
+  "url": "https://github.com/bareboat-necessities/openbox-budgie",
+  "release_tag": "v0.1.5",
+  "name": "Openbox Budgie",
+  "description": "An Openbox-derived window manager with GTK 3 decorations and an optional X11 Budgie desktop session."
 }

@@ -39,5 +39,6 @@ python3 scripts/debian_release.py stage \
     --tag "$(scripts/ci.sh release-tag)" \
     --source-commit "$(git rev-parse HEAD)" \
     --suite-dir "bookworm=$output/bookworm" --suite-dir "trixie=$output/trixie" \
-    --spec embarcos-pkg.json \
+    --require-package openbox-budgie --require-package openbox-budgie-session \
+    --marker embarcos-pkg.json \
     "${supporting[@]}" --output "$output/staged"

@@ -112,10 +112,9 @@ class PublisherTests(unittest.TestCase):
         )
         self.publish_args = argparse.Namespace(directory=self.staged, notes_file=self.notes,
                                                title="Example", require_package=self.flags.require_package)
-        self.spec = {"schema": 1, "repository": "https://github.com/bareboat-necessities/example",
-                     "manifest": release.MANIFEST, "suites": list(release.SUITES),
-                     "architectures": sorted(release.ARCHITECTURES),
-                     "packages": {"example": "any", "example-session": "all"}}
+        self.marker = {"url": "https://github.com/bareboat-necessities/example",
+                       "release_tag": self.flags.tag, "name": "Example",
+                       "description": "Example package suite."}
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
             version = f"1.0.0-1+deb{deb_number}u1"
             for arch in ("amd64", "arm64", "armhf"):
@@ -136,8 +135,8 @@ class PublisherTests(unittest.TestCase):
                        check=True, stdout=subprocess.DEVNULL)
 
     def test_staging_uses_internal_metadata_and_keeps_debug_support(self):
-        release.stage(self.flags, self.spec)
-        manifest, files, _ = release.verify(self.staged, spec=self.spec)
+        release.stage(self.flags, self.marker)
+        manifest, files, _ = release.verify(self.staged, marker=self.marker)
         self.assertEqual(len(manifest["packages"]), 8)
         self.assertEqual(sum("-dbgsym" in name for name in files), 2)
         self.assertEqual({item["architecture"] for item in manifest["packages"]},
@@ -152,42 +151,39 @@ class PublisherTests(unittest.TestCase):
                 return
             jsonschema.Draft202012Validator(json.loads(schema.read_text())).validate(manifest)
 
-    def test_checked_in_spec_matches_debian_control(self):
+    def test_checked_in_marker_identifies_the_project_and_release_tag(self):
         root = Path(__file__).resolve().parents[1]
         path = root / "embarcos-pkg.json"
-        spec = release.load_spec(path, "bareboat-necessities/openbox-budgie")
-        release.validate_spec_control(spec, root / "debian" / "control")
-        spec["packages"]["openbox-budgie-session"] = "any"
-        with self.assertRaisesRegex(release.ReleaseError, "differ from the package spec"):
-            release.validate_spec_control(spec, root / "debian" / "control")
+        marker = release.load_marker(path)
+        tag = subprocess.check_output(["scripts/ci.sh", "release-tag"], cwd=root, text=True).strip()
+        release.validate_marker_reference(marker, "bareboat-necessities/openbox-budgie", tag)
 
-    def test_invalid_spec_is_rejected(self):
+    def test_invalid_marker_is_rejected(self):
         path = self.root / "embarcos-pkg.json"
-        for field, value in (("schema", True), ("manifest", "other.json"), ("suites", ["bookworm"]),
-                             ("architectures", ["amd64", "amd64", "arm64"]),
-                             ("packages", {"example": "amd64"})):
+        for field, value in (("schema", 1), ("url", "https://example.com/invalid"),
+                             ("release_tag", "not a Git tag"), ("name", True), ("description", " ")):
             with self.subTest(field=field):
-                path.write_text(json.dumps({**self.spec, field: value}))
+                path.write_text(json.dumps({**self.marker, field: value}))
                 with self.assertRaises(release.ReleaseError):
-                    release.load_spec(path)
+                    release.load_marker(path)
 
-    def test_manifest_must_match_spec_before_publish(self):
-        release.stage(self.flags, self.spec)
+    def test_manifest_must_match_marker_before_publish(self):
+        release.stage(self.flags, self.marker)
         api = FakeGitHub()
-        self.spec["packages"]["example-session"] = "any"
-        with self.assertRaisesRegex(release.ReleaseError, "architectures differ from the package spec"):
-            release.publish(self.publish_args, api, self.spec)
+        other_tag = {**self.marker, "release_tag": "v9.9.9"}
+        with self.assertRaisesRegex(release.ReleaseError, "Release tag differs from the package marker"):
+            release.publish(self.publish_args, api, other_tag)
         self.assertEqual(api.events, [])
-        self.spec["packages"]["extra-package"] = "all"
-        with self.assertRaisesRegex(release.ReleaseError, "package names differ from the package spec"):
-            release.verify(self.staged, spec=self.spec)
+        other_repo = {**self.marker, "url": "https://github.com/example/wrong-repo"}
+        with self.assertRaisesRegex(release.ReleaseError, "Repository URL differs from the package marker"):
+            release.verify(self.staged, marker=other_repo)
 
     def test_full_git_object_ids(self):
         for length in (40, 64):
-            release.validate_coordinates(self.spec["repository"], "v1.0.0", "a" * length)
+            release.validate_coordinates(self.marker["url"], "v1.0.0", "a" * length)
         for length in (39, 41, 63, 65):
             with self.assertRaisesRegex(release.ReleaseError, "Expected full source commit SHA"):
-                release.validate_coordinates(self.spec["repository"], "v1.0.0", "a" * length)
+                release.validate_coordinates(self.marker["url"], "v1.0.0", "a" * length)
 
     def test_reject_missing_target(self):
         for path in (self.inputs / "trixie").glob("*armhf.deb"):
