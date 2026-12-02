@@ -138,6 +138,8 @@ cmd_check() {
     done
     python3 -m py_compile tests/integration/*.py tests/integration/clients/*.py \
         tests/session/*.py scripts/*.py || rc=1
+    python3 scripts/debian_release.py verify-marker embarcos-pkg.json \
+        --repository "${GITHUB_REPOSITORY:-bareboat-necessities/openbox-budgie}" --tag "$(cmd_release_tag)" || rc=1
     PYTHONPATH=scripts python3 -m unittest discover -s tests -p test_debian_release.py || rc=1
     # the upstream baseline recorded in the build matches the provenance
     grep -q "$UPSTREAM_COMMIT" configure.ac || rc=1
@@ -263,6 +265,8 @@ cmd_install_test() {
     dir="$(cd "$dir" && pwd)"
     exec > >(tee "$out/install-test.log") 2>&1
     set -x
+    apt-get update
+    apt-get install -y --no-install-recommends python3 openbox budgie-desktop
     tmp="$(mktemp -d)"
     debs=("$dir"/openbox-budgie_*.deb)
     v="$(dpkg-deb -f "${debs[0]}" Version)"
@@ -282,8 +286,6 @@ PY
         mkdir -p "$tmp/old"
         dpkg-deb -Zxz -b "$tmp/x" "$tmp/old/" >/dev/null
     done
-    apt-get update
-    apt-get install -y --no-install-recommends openbox budgie-desktop
     session_before="$(sha256sum /usr/share/xsessions/budgie-desktop.desktop)"
     wm_before="$(readlink -f /usr/bin/x-window-manager)"
     apt-get install -y "$tmp"/old/*.deb

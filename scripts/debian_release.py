@@ -34,10 +34,11 @@ ASSET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]{0,199}", re.ASCII)
 DEB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\.deb", re.ASCII)
 PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]+", re.ASCII)
 VERSION = re.compile(r"[0-9A-Za-z.+:~-]+", re.ASCII)
-SHA1 = re.compile(r"[0-9a-f]{40}", re.ASCII)
+GIT_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.ASCII)
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 MANIFEST_KEYS = {"schema", "repository", "tag", "source_commit", "packages"}
 PACKAGE_KEYS = {"asset", "suite", "package", "version", "architecture", "size", "sha256"}
+MARKER_KEYS = {"schema_version", "url", "release_tag", "name", "description"}
 
 
 class ReleaseError(RuntimeError):
@@ -66,18 +67,46 @@ def validate_name(name, package=False):
                 f"Unsafe release asset name: {name!r}")
 
 
-def validate_coordinates(repository, tag, commit):
-    fail_unless(matches(REPOSITORY, repository)
-                and repository.rsplit("/", 1)[1] not in (".", "..")
-                and not repository.lower().endswith(".git"),
-                f"Expected a canonical GitHub repository URL, got {repository!r}")
+def validate_tag(tag):
     fail_unless(isinstance(tag, str) and 1 <= len(tag) <= 255
                 and all(ord(c) > 32 and ord(c) != 127 for c in tag),
                 f"Invalid release tag: {tag!r}")
     result = subprocess.run(["git", "check-ref-format", f"refs/tags/{tag}"], timeout=15,
                             capture_output=True)
     fail_unless(result.returncode == 0, f"Invalid Git tag: {tag!r}")
-    fail_unless(matches(SHA1, commit), f"Expected full source commit SHA, got {commit!r}")
+
+
+def validate_coordinates(repository, tag, commit):
+    fail_unless(matches(REPOSITORY, repository)
+                and repository.rsplit("/", 1)[1] not in (".", "..")
+                and not repository.lower().endswith(".git"),
+                f"Expected a canonical GitHub repository URL, got {repository!r}")
+    validate_tag(tag)
+    fail_unless(matches(GIT_OBJECT_ID, commit), f"Expected full source commit SHA, got {commit!r}")
+
+
+def load_marker(path):
+    marker = json.loads(path.read_bytes(), object_pairs_hook=json_pairs)
+    fail_unless(isinstance(marker, dict) and marker.keys() == MARKER_KEYS,
+                f"{path}: invalid package marker fields")
+    version = marker["schema_version"]
+    fail_unless(type(version) is int and version == 1,
+                f"{path}: package marker schema_version must be the integer 1")
+    project = marker["url"]
+    fail_unless(matches(REPOSITORY, project) and project == project.lower()
+                and project.rsplit("/", 1)[-1] not in {".", ".."} and not project.endswith(".git"),
+                f"{path}: invalid canonical repository URL")
+    validate_tag(marker["release_tag"])
+    for field in ("name", "description"):
+        value = marker[field]
+        fail_unless(isinstance(value, str) and value.strip(), f"{path}: {field} must be a nonempty string")
+    return marker
+
+
+def validate_marker_reference(marker, repository, tag):
+    project = repository if repository.startswith("https://") else f"https://github.com/{repository}"
+    fail_unless(marker["url"] == project.lower(), "Repository URL differs from the package marker")
+    fail_unless(marker["release_tag"] == tag, "Release tag differs from the package marker")
 
 
 def binary_metadata(path, suite, name):
@@ -94,12 +123,14 @@ def binary_metadata(path, suite, name):
     }
 
 
-def validate_manifest(manifest, required=()):
+def validate_manifest(manifest, required=(), marker=None):
     fail_unless(isinstance(manifest, dict) and manifest.keys() == MANIFEST_KEYS,
                 "Invalid manifest fields")
     fail_unless(type(manifest["schema"]) is int and manifest["schema"] == 1,
                 "Unsupported manifest schema")
     validate_coordinates(manifest["repository"], manifest["tag"], manifest["source_commit"])
+    if marker is not None:
+        validate_marker_reference(marker, manifest["repository"], manifest["tag"])
     entries = manifest["packages"]
     fail_unless(isinstance(entries, list) and 1 <= len(entries) <= MAX_ASSETS - 2,
                 "Invalid manifest package count")
@@ -178,13 +209,13 @@ def verified_files(directory):
     return files
 
 
-def verify(directory, required=()):
+def verify(directory, required=(), marker=None):
     files = verified_files(directory)
     fail_unless({MANIFEST, CHECKSUMS} <= files.keys(), "Missing staged manifest or checksums")
     fail_unless(all(files[name].stat().st_size <= MAX_METADATA_SIZE for name in (MANIFEST, CHECKSUMS)),
                 "Staged manifest or checksum list exceeds size limit")
     manifest = json.loads(files[MANIFEST].read_bytes(), object_pairs_hook=json_pairs)
-    validate_manifest(manifest, required)
+    validate_manifest(manifest, required, marker)
     digests = {name: file_sha256(path) for name, path in files.items() if name != CHECKSUMS}
     fail_unless(files[CHECKSUMS].read_bytes() == checksum_bytes(digests), "Staged SHA256SUMS does not match files")
     distributed = {entry["asset"] for entry in manifest["packages"]}
@@ -217,7 +248,7 @@ def collect_sources(suite_dirs, supporting):
     return inputs + [(path, None) for path in supporting]
 
 
-def stage(args):
+def stage(args, marker=None):
     repository = args.repository
     if not repository.startswith("https://"):
         repository = f"https://github.com/{repository}"
@@ -255,12 +286,12 @@ def stage(args):
                     packages.append(entry)
         manifest = {"schema": 1, "repository": repository, "tag": args.tag,
                     "source_commit": args.source_commit, "packages": sorted(packages, key=lambda x: x["asset"])}
-        validate_manifest(manifest, args.require_package)
+        validate_manifest(manifest, args.require_package, marker)
         (work / MANIFEST).write_bytes(manifest_bytes(manifest))
         files = verified_files(work)
         (work / CHECKSUMS).write_bytes(checksum_bytes(
             {name: file_sha256(path) for name, path in files.items()}))
-        verify(work, args.require_package)
+        verify(work, args.require_package, marker)
         work.rename(args.output)
     print(f"Staged and verified {len(packages)} distribution packages for {args.tag}")
 
@@ -365,7 +396,7 @@ class GitHub:
             if reference["type"] != "tag":
                 break
             ref_tag = reference["sha"]
-            fail_unless(matches(SHA1, ref_tag), "Invalid annotated Git tag object ID")
+            fail_unless(matches(GIT_OBJECT_ID, ref_tag), "Invalid annotated Git tag object ID")
             reference = self.get(f"{self.prefix}/git/tags/{ref_tag}")["object"]
         fail_unless(reference["type"] == "commit" and reference["sha"] == commit,
                     f"Tag {tag!r} does not resolve to the tested source commit {commit}")
@@ -498,8 +529,8 @@ def find_or_create_draft(api, manifest, title, notes):
             wait_retry(error, attempt)
 
 
-def publish(args, api=None):
-    manifest, files, digests = verify(args.directory, args.require_package)
+def publish(args, api=None, marker=None):
+    manifest, files, digests = verify(args.directory, args.require_package, marker)
     if api is None:
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         fail_unless(token, "Set GH_TOKEN or GITHUB_TOKEN for release publication")
@@ -521,7 +552,7 @@ def publish(args, api=None):
     for entry in manifest["packages"]:
         entry["asset"] = names[entry["asset"]]
     manifest["packages"].sort(key=lambda item: item["asset"])
-    validate_manifest(manifest, args.require_package)
+    validate_manifest(manifest, args.require_package, marker)
     with tempfile.TemporaryDirectory() as temporary:
         metadata = Path(temporary)
         manifest_path = metadata / MANIFEST
@@ -572,15 +603,24 @@ def main():
     upload.add_argument("--notes-file", type=Path)
     for command in (prepare, check, upload):
         command.add_argument("--require-package", action="append", default=[])
+        command.add_argument("--marker", type=Path, help="validate against the checked-in package marker")
+    marker_check = commands.add_parser("verify-marker", help="verify the package marker's repository and release tag")
+    marker_check.add_argument("marker", type=Path)
+    marker_check.add_argument("--repository", required=True)
+    marker_check.add_argument("--tag", required=True)
     args = cli.parse_args()
     try:
+        marker = load_marker(args.marker) if args.marker else None
         if args.command == "stage":
-            stage(args)
+            stage(args, marker)
         elif args.command == "verify":
-            manifest, _, _ = verify(args.directory, args.require_package)
+            manifest, _, _ = verify(args.directory, args.require_package, marker)
             print(f"Verified {len(manifest['packages'])} distribution packages for {manifest['tag']}")
+        elif args.command == "verify-marker":
+            validate_marker_reference(marker, args.repository, args.tag)
+            print(f"Verified package marker {args.marker}")
         else:
-            publish(args)
+            publish(args, marker=marker)
     except (ReleaseError, OSError, ValueError, subprocess.SubprocessError) as error:
         cli.exit(1, f"debian release: {error}\n")
 

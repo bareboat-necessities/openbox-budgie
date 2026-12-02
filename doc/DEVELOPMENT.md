@@ -71,6 +71,14 @@ commit before building.
 `debian/` is a regular debhelper (compat 13) packaging, format
 `3.0 (quilt)`: the upstream tarball is `git archive` without `debian/`.
 
+The root [embarcos-pkg.json](../embarcos-pkg.json) gives the repository URL,
+intended release tag, display name and description to the
+[EmbarcOS package registry](https://github.com/EmbarcOS/embarcos-repo-deb).
+Set `schema_version` to the integer `1`. Maintain the marker on the default
+branch and in the source at the matching release tag. The release asset
+`debian-packages.json` records the target coverage,
+binary filenames, Debian versions, sizes and hashes from the tested builds.
+
 * `openbox-budgie` (any): `/usr/bin/openbox-budgie`, helpers in
   `/usr/libexec/openbox-budgie/`, `/etc/xdg/openbox-budgie/`, man page,
   docs, translations (domain `openbox-budgie`).
@@ -88,6 +96,7 @@ commit before building.
 ## CI (`.github/workflows/ci.yml`)
 
 1. Static checks and the shared release publisher's unit tests run in Trixie.
+   CI checks the package marker's URL and intended release tag.
 2. Source packaging generates a `.dsc` and tarballs for each suite from the
    exact commit. Builds verify the container's suite and Debian architecture.
 3. The six targets build their binaries and run unit tests and Lintian in
@@ -100,16 +109,18 @@ commit before building.
    co-installation with official Openbox and Budgie.
 5. amd64 runs ASan/UBSan in both suites with unit and integration tests.
 6. After those gates pass, CI stages and verifies `debian-packages.json`,
-   `SHA256SUMS` and the exact files intended for release. Download
-   `openbox-budgie-release-staging` and run
-   `python3 scripts/debian_release.py verify PATH --require-package openbox-budgie --require-package openbox-budgie-session`
+   `SHA256SUMS` and the exact files intended for release. Staging and
+   publication check the generated manifest's repository and tag against
+   the tracked marker. Download `openbox-budgie-release-staging` and run
+   `python3 scripts/debian_release.py verify PATH --marker embarcos-pkg.json`
    for a local check. The per-target `openbox-budgie-<suite>-<arch>`
    artifacts retain their packages, source, build provenance and test logs.
 
 ## Releases (`.github/workflows/release.yml`)
 
-1. Merge the intended version in `configure.ac` and `debian/changelog` and
-   push a matching `vX.Y.Z` tag pointing at the merge commit.
+1. Set the intended version in `configure.ac` and `debian/changelog` and
+   enter the matching `release_tag` in `embarcos-pkg.json`. Merge the
+   changes and push the matching `vX.Y.Z` tag at the merge commit.
 2. The tag invokes the same CI gates and stages the exact tested files.
    Only the last job has repository write access. It resolves the tag to
    the source commit, uploads into a draft, verifies assets and records
