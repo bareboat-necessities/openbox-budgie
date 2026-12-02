@@ -114,9 +114,11 @@ jobs:
           Verify the downloads with SHA256SUMS and install the pair with `apt install ./FILE.deb ./SESSION.deb`.
 
           Log out and choose "Budgie (Openbox Budgie)" to start the add-on session.
-          The per-target build archives contain exact Debian source and provenance.
+          The optional openbox-budgie-src package installs the Debian source files in /usr/src/openbox-budgie/.
+          The per-target build archives also include the Debian source and build provenance.
           NOTES
           python3 scripts/debian_release.py publish staged \
             --title "Openbox Budgie ${RELEASE_TAG#v}" --notes-file notes.md \
             --require-package openbox-budgie --require-package openbox-budgie-session \
+            --require-package openbox-budgie-src \
             --marker embarcos-pkg.json
