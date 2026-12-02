@@ -8,6 +8,16 @@ include /usr/share/dpkg/pkg-info.mk
 # Build identification shown by "openbox-budgie --version"
 OB_BUILD_ID ?= $(DEB_VERSION)
 
+# Bookworm's Budgie 10.7 runs with GNOME Session 43. Trixie's Budgie 10.9
+# runs with Budgie's fork. Both ship the same X11 RequiredComponents list.
+ifeq ($(DEB_DISTRIBUTION),bookworm)
+session_manager := gnome-session
+session_depends := budgie-core (>= 10.7.1), gnome-session-bin
+else
+session_manager := budgie-session
+session_depends := budgie-core (>= 10.9), budgie-session
+endif
+
 %:
 	dh $@
 
@@ -17,6 +27,7 @@ override_dh_autoreconf:
 override_dh_auto_configure:
 	dh_auto_configure -- \
 		--libexecdir=/usr/libexec \
+		--with-session-manager=$(session_manager) \
 		OB_BUILD_ID="$(OB_BUILD_ID)"
 
 override_dh_auto_test:
@@ -24,6 +35,9 @@ ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
 	# the decoration backend test needs an X display for GTK
 	xvfb-run -a -s "-screen 0 1280x800x24" dh_auto_test -- VERBOSE=1
 endif
+
+override_dh_gencontrol-indep:
+	dh_gencontrol -- -Vsession:Depends="$(session_depends)"
 
 override_dh_installchangelogs:
 	dh_installchangelogs CHANGELOG

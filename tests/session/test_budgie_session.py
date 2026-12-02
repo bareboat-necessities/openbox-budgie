@@ -1,12 +1,14 @@
 #!/usr/bin/python3
-"""Starts the installed "Budgie (Openbox Budgie)" session the way a display
-manager does (openbox-budgie-session, i.e. budgie-session with
-org.openbox_budgie.BudgieSession) on a private Xvfb and session bus, and
-checks that the session is complete and ends cleanly.
+"""Start the installed "Budgie (Openbox Budgie)" session on a private Xvfb
+and session bus, using the suite's session manager. Check that the session
+is complete and ends cleanly.
 
 Needs the openbox-budgie-session and budgie-desktop packages installed."""
 
+from configparser import ConfigParser
 import os
+from pathlib import Path
+import platform
 import shutil
 import signal
 import subprocess
@@ -81,7 +83,7 @@ class BudgieSession(unittest.TestCase):
             "NO_AT_BRIDGE": "1",
         }
         cls.env = env
-        # budgie-session needs a system bus (it aborts without one).  Test
+        # The session manager needs a system bus (it aborts without one). Test
         # systems such as containers may not run one; start it (the test
         # runs as root, see debian/tests/control) and stop it afterwards.
         if not os.path.exists("/run/dbus/system_bus_socket"):
@@ -198,6 +200,35 @@ class BudgieSession(unittest.TestCase):
         n = w.get_full_property(a("_NET_WM_NAME"), a("UTF8_STRING"))
         return n.value.decode() if n else None
 
+    def test_0_session_manager_and_components(self):
+        suite = platform.freedesktop_os_release()["VERSION_CODENAME"]
+        manager = {
+            "bookworm": "gnome-session-binary",
+            "trixie": "budgie-session-binary",
+        }[suite]
+        cmdline = Path(f"/proc/{self.session.pid}/cmdline")
+
+        def session_running():
+            args = cmdline.read_bytes().split(b"\0")
+            return (f"/usr/libexec/{manager}".encode() in args
+                    and b"--builtin" in args
+                    and b"--session=org.openbox_budgie.BudgieSession" in args)
+
+        wait_for(session_running, 60, f"{manager} to start the add-on session")
+        sessions = Path("/usr/share/gnome-session/sessions")
+
+        def components(name):
+            config = ConfigParser(interpolation=None)
+            with (sessions / f"{name}.session").open() as stream:
+                config.read_file(stream)
+            return config["GNOME Session"]["RequiredComponents"].split(";")
+
+        stock = components("org.buddiesofbudgie.BudgieDesktop")
+        stock[stock.index("org.buddiesofbudgie.BudgieWm")] = (
+            "org.openbox_budgie.WindowManager"
+        )
+        self.assertCountEqual(stock, components("org.openbox_budgie.BudgieSession"))
+
     def test_1_window_manager_and_services(self):
         wait_for(lambda: self.wm_name() == "Openbox Budgie", 60,
                  "Openbox Budgie as the session's window manager")
@@ -271,7 +302,7 @@ class BudgieSession(unittest.TestCase):
                        "/org/gnome/SessionManager", "--method",
                        "org.gnome.SessionManager.Logout", "1"])
         self.assertEqual(r.returncode, 0, r.stderr)
-        # 1 = no confirmation; budgie-session exits successfully
+        # 1 = no confirmation; the session manager exits successfully
         self.assertEqual(self.session.wait(60), 0, "the session failed")
         wait_for(lambda: not live_processes("openbox-budgie"), 30,
                  "the window manager to exit")

@@ -7,9 +7,11 @@ openbox-budgie-session \- start a Budgie session using Openbox Budgie
 .B openbox-budgie-session
 is run by the display manager for the
 .B Budgie (Openbox Budgie)
-login session.  It starts
+login session. It starts the suite's Budgie session manager
+.RB ( gnome-session
+on Bookworm,
 .B budgie-session
-with the org.openbox_budgie.BudgieSession session, which contains Budgie's
+on Trixie) with the org.openbox_budgie.BudgieSession session, which contains Budgie's
 usual components (panel, daemon, power dialog, polkit agent and
 gnome-settings-daemon) with
 .BR openbox-budgie (1)

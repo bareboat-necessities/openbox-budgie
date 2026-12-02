@@ -58,8 +58,7 @@ Description: Openbox-derived window manager with GTK 3 decorations
 
 Package: openbox-budgie-session
 Architecture: all
-Depends: budgie-core (>= 10.9),
-         budgie-session,
+Depends: ${session:Depends},
          gnome-settings-daemon,
          openbox-budgie (<< ${source:Version}.1~),
          openbox-budgie (>= ${source:Version}),
