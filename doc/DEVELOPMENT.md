@@ -137,3 +137,11 @@ binary filenames, Debian versions, sizes and hashes from the tested builds.
    A byte conflict fails publication and keeps the conflicting asset intact.
    Inspect the conflict and use a new package revision and release for changed
    binaries. Existing releases before v0.1.5 retain their original assets.
+
+Publishing the prepared stable release in the GitHub UI also invokes the
+same six-target workflow. For an already published release missing the
+manifest, run **Release** from the default branch under **Actions**. The
+workflow uses the tag advertised by `embarcos-pkg.json`, checks that its
+commit is in the default branch history, and tests that exact commit. The
+publisher verifies existing assets and uploads new ones before attaching
+the manifest. This can complete a mutable release without moving its tag.

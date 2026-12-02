@@ -285,6 +285,43 @@ class PublisherTests(unittest.TestCase):
             release.publish(self.publish_args, api)
         self.assertFalse([event for event in api.events if event[0] not in {"verify-tag", "digest"}])
 
+    def test_complete_public_release_without_manifest(self):
+        release.stage(self.flags, self.marker)
+        api = FakeGitHub()
+        api.release = {"id": 7, "draft": False, "prerelease": False, "immutable": False}
+        api.api_digest = True
+        name = "example_misleading_bookworm+amd64.deb"
+        asset = api.upload(7, name, self.staged / name)
+        api.starter_upload = release.MANIFEST
+        api.events.clear()
+        self.assertTrue(release.recovery_needed(api, self.flags.tag))
+        release.publish(self.publish_args, api, self.marker)
+        self.assertEqual(api.uploaded[asset["name"]], asset)
+        self.assertNotIn(("upload", name), api.events)
+        self.assertNotIn(("create-draft",), api.events)
+        self.assertNotIn(("publish-draft",), api.events)
+        self.assertIn(("delete-starter", release.MANIFEST), api.events)
+        self.assertEqual(api.events[-1], ("upload", release.MANIFEST))
+        self.assertFalse(release.recovery_needed(api, self.flags.tag))
+
+    def test_unverifiable_shell_is_never_completed(self):
+        release.stage(self.flags, self.marker)
+        api = FakeGitHub()
+        api.release = {"id": 7, "draft": False, "prerelease": False, "immutable": True}
+        with self.assertRaisesRegex(release.ReleaseError, "immutable"):
+            release.recovery_needed(api, self.flags.tag)
+        with self.assertRaisesRegex(release.ReleaseError, "immutable"):
+            release.publish(self.publish_args, api, self.marker)
+        self.assertEqual(api.uploaded, {})
+        api.release["immutable"] = False
+        name = "example_misleading_trixie+armhf.deb"
+        asset = api.upload(7, name, self.staged / name)
+        api.contents[asset["id"]] = b"x" * asset["size"]
+        api.events.clear()
+        with self.assertRaisesRegex(release.ReleaseError, "bytes differ"):
+            release.publish(self.publish_args, api, self.marker)
+        self.assertFalse([event for event in api.events if event[0] not in {"verify-tag", "digest"}])
+
     def test_permission_error_leaves_draft_unpublished(self):
         release.stage(self.flags)
         api = FakeGitHub()
