@@ -606,13 +606,15 @@ def publish(args, api=None, marker=None):
         # distributed binary, supporting asset, and checksum file is verified.
         ensure_uploaded(api, release, CHECKSUMS, checksums_path, file_sha256(checksums_path),
                         allow_uploads=allow_uploads, require_exact_name=True)
-        api.verify_tag(tag, manifest["source_commit"])
+        if completing:
+            api.verify_tag(tag, manifest["source_commit"])
         ensure_uploaded(api, release, MANIFEST, manifest_path, published_digests[MANIFEST],
                         allow_uploads=allow_uploads, require_exact_name=True)
     if not release["draft"]:
         print(f"Completed published release {tag}" if completing
               else f"Published release {tag} already contains all verified assets")
         return
+    api.verify_tag(tag, manifest["source_commit"])
     for attempt in range(MAX_ATTEMPTS):
         try:
             result = api.publish_draft(release["id"])
