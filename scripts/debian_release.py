@@ -38,7 +38,7 @@ GIT_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.ASCII)
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 MANIFEST_KEYS = {"schema", "repository", "tag", "source_commit", "packages"}
 PACKAGE_KEYS = {"asset", "suite", "package", "version", "architecture", "size", "sha256"}
-MARKER_KEYS = {"url", "release_tag", "name", "description"}
+MARKER_KEYS = {"schema_version", "url", "release_tag", "name", "description"}
 
 
 class ReleaseError(RuntimeError):
@@ -89,6 +89,9 @@ def load_marker(path):
     marker = json.loads(path.read_bytes(), object_pairs_hook=json_pairs)
     fail_unless(isinstance(marker, dict) and marker.keys() == MARKER_KEYS,
                 f"{path}: invalid package marker fields")
+    version = marker["schema_version"]
+    fail_unless(type(version) is int and version == 1,
+                f"{path}: package marker schema_version must be the integer 1")
     project = marker["url"]
     fail_unless(matches(REPOSITORY, project) and project == project.lower()
                 and project.rsplit("/", 1)[-1] not in {".", ".."} and not project.endswith(".git"),

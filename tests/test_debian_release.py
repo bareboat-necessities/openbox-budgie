@@ -112,7 +112,7 @@ class PublisherTests(unittest.TestCase):
         )
         self.publish_args = argparse.Namespace(directory=self.staged, notes_file=self.notes,
                                                title="Example", require_package=self.flags.require_package)
-        self.marker = {"url": "https://github.com/bareboat-necessities/example",
+        self.marker = {"schema_version": 1, "url": "https://github.com/bareboat-necessities/example",
                        "release_tag": self.flags.tag, "name": "Example",
                        "description": "Example package suite."}
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
@@ -166,6 +166,17 @@ class PublisherTests(unittest.TestCase):
                 path.write_text(json.dumps({**self.marker, field: value}))
                 with self.assertRaises(release.ReleaseError):
                     release.load_marker(path)
+
+    def test_marker_schema_version_must_be_the_integer_one(self):
+        path = self.root / "embarcos-pkg.json"
+        for version in (True, 1.0, "1", 2):
+            with self.subTest(version=version):
+                path.write_text(json.dumps({**self.marker, "schema_version": version}))
+                with self.assertRaisesRegex(release.ReleaseError, "schema_version must be the integer 1"):
+                    release.load_marker(path)
+        path.write_text(json.dumps({key: value for key, value in self.marker.items() if key != "schema_version"}))
+        with self.assertRaisesRegex(release.ReleaseError, "invalid package marker fields"):
+            release.load_marker(path)
 
     def test_manifest_must_match_marker_before_publish(self):
         release.stage(self.flags, self.marker)

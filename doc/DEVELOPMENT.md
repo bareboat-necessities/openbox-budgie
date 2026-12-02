@@ -74,8 +74,9 @@ commit before building.
 The root [embarcos-pkg.json](../embarcos-pkg.json) gives the repository URL,
 intended release tag, display name and description to the
 [EmbarcOS package registry](https://github.com/EmbarcOS/embarcos-repo-deb).
-Maintain it on the default branch and in the source at the matching release
-tag. The release asset `debian-packages.json` records the target coverage,
+Set `schema_version` to the integer `1`. Maintain the marker on the default
+branch and in the source at the matching release tag. The release asset
+`debian-packages.json` records the target coverage,
 binary filenames, Debian versions, sizes and hashes from the tested builds.
 
 * `openbox-budgie` (any): `/usr/bin/openbox-budgie`, helpers in
