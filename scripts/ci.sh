@@ -314,7 +314,7 @@ cmd_autopkgtest() {
 # openbox, reinstall, remove and purge.
 cmd_install_test() {
     local dir="${1:?package dir}" out="${2:?output dir}" tmp v old d f debs session_before wm_before
-    local dsc source_dir=/usr/src/openbox-budgie source_specs
+    local dsc source_dir=/usr/src/openbox-budgie source_specs source_status
     mkdir -p "$out"
     out="$(cd "$out" && pwd)"
     dir="$(cd "$dir" && pwd)"
@@ -387,9 +387,12 @@ PY
     apt-get remove -y openbox-budgie-src openbox-budgie-session openbox-budgie
     test ! -e /usr/bin/openbox-budgie
     test ! -e "$source_dir"
+    test ! -e /usr/share/doc/openbox-budgie-src
+    source_status="$(dpkg-query -W -f='${db:Status-Status}' openbox-budgie-src 2>/dev/null || true)"
+    [[ -z "$source_status" || "$source_status" == not-installed ]]
     test -f /etc/xdg/openbox-budgie/rc.xml
     command -v openbox
-    apt-get purge -y openbox-budgie-src openbox-budgie-session openbox-budgie
+    apt-get purge -y openbox-budgie-session openbox-budgie
     test ! -e /etc/xdg/openbox-budgie
     test ! -e /usr/share/xsessions/openbox-budgie.desktop
     test -f /usr/share/xsessions/budgie-desktop.desktop
