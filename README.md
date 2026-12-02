@@ -44,6 +44,7 @@ for `v*` tags:
 |---|---|---|
 | `openbox-budgie` | amd64, arm64, armhf | the window manager, compositor launcher, helper tools, default config |
 | `openbox-budgie-session` | all, one build per suite | the *Budgie (Openbox Budgie)* login session |
+| `openbox-budgie-src` | all, one build per suite | the matching Debian source files in `/usr/src/openbox-budgie/` (v0.1.6 and newer) |
 
 Starting with v0.1.5, use `debian-packages.json` in the release to find the
 filenames for your Debian suite and architecture. Use `dpkg --print-architecture`
