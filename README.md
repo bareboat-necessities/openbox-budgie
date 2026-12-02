@@ -31,7 +31,7 @@ still works with opaque frames.
 
 ## Status
 
-Version 0.1.5. See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
+Version 0.1.6. See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
 implemented and tested, and the [limitations](#limitations) below.
 
 ## Install
@@ -58,7 +58,9 @@ release the EmbarcOS Debian package registry should import.
 
 Builds from a pull request or branch are in the workflow run's artifacts
 (`openbox-budgie-<suite>-<architecture>`). Their snapshot version includes the
-commit and the suite-specific `+deb12u1` or `+deb13u1` suffix.
+commit ID. Debian versions and `.deb` filenames include `+deb12u1` for Bookworm
+or `+deb13u1` for Trixie, followed by `+YYYYMMDDHHmm` from the source commit
+time in UTC.
 
 The packages install next to Debian's `openbox` and `budgie-desktop`
 without conflicts and do not change the default session or window manager.

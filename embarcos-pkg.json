@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "url": "https://github.com/bareboat-necessities/openbox-budgie",
-  "release_tag": "v0.1.5",
+  "release_tag": "v0.1.6",
   "name": "Openbox Budgie",
   "description": "An Openbox-derived window manager with GTK 3 decorations and an optional X11 Budgie desktop session."
 }

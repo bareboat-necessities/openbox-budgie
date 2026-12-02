@@ -70,13 +70,14 @@ base_version() {
 }
 
 suite_revision() {
-    local suite revision
+    local suite revision timestamp
     suite="$(target_suite)"
     case "$suite" in
         bookworm) revision=deb12u1 ;;
         trixie) revision=deb13u1 ;;
     esac
-    printf '%s\n' "$revision"
+    timestamp="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)"
+    printf '%s+%s\n' "$revision" "$timestamp"
 }
 
 debian_version() {
@@ -147,11 +148,12 @@ cmd_check() {
 }
 
 cmd_source() {
-    local out="${1:?output dir}" version="${2:-}" up tmp src suite date commit changelog version_in_tree
+    local out="${1:?output dir}" version="${2:-}" up tmp src suite revision date commit changelog version_in_tree
     [ -n "$version" ] || version="$(debian_version)"
     dpkg --validate-version "$version"
     suite="$(target_suite)"
-    [[ "$version" = *+"$(suite_revision)" ]] || die "version does not match $suite: $version"
+    revision="$(suite_revision)"
+    [[ "$version" = *+"$revision" ]] || die "version does not match $suite and source commit: $version"
     date="$(TZ=UTC LC_ALL=C git log -1 --format=%cd --date=rfc-local)"
     commit="$(git rev-parse HEAD)"
     up="${version%-*}"
@@ -171,7 +173,7 @@ cmd_source() {
     version_in_tree="$(dpkg-parsechangelog -l "$changelog" -S Version)"
     # Use the source commit's time so a retry can produce identical source
     # assets. Keep the original release notes and previous changelog.
-    if [ "${version%+*}" = "$version_in_tree" ]; then
+    if [ "${version%+"$revision"}" = "$version_in_tree" ]; then
         sed -i "1s/^openbox-budgie ([^)]*) [^;]*;/openbox-budgie ($version) $suite;/" "$changelog"
     else
         {

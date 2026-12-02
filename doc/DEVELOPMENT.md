@@ -54,13 +54,13 @@ commit before building.
 * `configure.ac` holds the upstream version of the next release. For a
   `vX.Y.Z` tag, the top committed `debian/changelog` entry must be `X.Y.Z-1`
   (or the applicable Debian revision) for both `bookworm trixie`.
-* `scripts/ci.sh source` writes the target suite and appends `+deb12u1` or
-  `+deb13u1` to the source version before creating the `.dsc`. This also
-  sets the binary versions. For example, Trixie's `0.1.5-1+deb13u1` sorts
-  above `0.1.4-1`, the newest published version before the release contract.
-  Verify with `dpkg --compare-versions 0.1.5-1+deb13u1 gt 0.1.4-1`.
-* Snapshots use `X.Y.Z~git<UTC commit time>.<sha10>-1+deb12u1` (or the
-  corresponding Trixie suffix), ordering below their tagged release.
+* `scripts/ci.sh source` writes the target suite and appends
+  `+deb12u1+YYYYMMDDHHmm` for Bookworm or `+deb13u1+YYYYMMDDHHmm` for Trixie
+  before creating the `.dsc`. The minute comes from the source commit in
+  UTC, so every architecture and retry uses the same version. For example,
+  `0.1.6-1+deb13u1+202612021936` sorts above `0.1.5-1+deb13u1`.
+* Snapshots add `~git<UTC commit time>.<sha10>` to the upstream component,
+  ordering below their tagged release.
 * The Debian version is the package's internal control field. Displayed
   asset names may be normalized by GitHub and are recorded after upload.
 * Different binary bytes require a new Debian version and a new release tag.
