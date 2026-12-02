@@ -4,9 +4,9 @@
 
 | Suite | What | Where it runs |
 |---|---|---|
-| `make check` | obt unit tests; `test-decor` (geometry, hit testing, every frame state, RTL, dark variant, scale, caching against the real libmetacity), `test-accel`, `test-keybind-merge` (one owner per key), `test-displayconfig` (state serialization, validation, apply/revert on a model) | package build (both architectures), sanitizer job |
+| `make check` | obt unit tests; `test-decor` (geometry, hit testing, every frame state, RTL, dark variant, scale, caching against the real libmetacity), `test-accel`, `test-keybind-merge` (one owner per key), `test-displayconfig` (state serialization, validation, apply/revert on a model) | package builds across all six targets, sanitizer jobs |
 | `tests/integration` | the built or installed window manager in a private Xvfb (or Xorg dummy for display tests), D-Bus and dconf | CI test jobs, sanitizer job, autopkgtest `integration` |
-| `tests/session` | the real *Budgie (Openbox Budgie)* session with budgie-session, panel, daemon, gnome-settings-daemon | autopkgtest `budgie-session` (CI, both architectures) |
+| `tests/session` | the real *Budgie (Openbox Budgie)* session with the suite's session manager, panel, daemon, and gnome-settings-daemon | autopkgtest `budgie-session` on all six targets |
 | `debian/tests/smoke` | installed package starts and manages a window | CI test jobs, autopkgtest |
 
 Integration modules:
@@ -36,7 +36,7 @@ CI artifacts (`tests/`).
 
 The session test runs in a container without systemd/logind: it starts a
 private system bus, gnome-settings-daemon's power plugin exits (no logind,
-no upower), and budgie-session therefore shows its "something went wrong"
+no upower), and the session manager therefore shows its "something went wrong"
 dialog for that component.  The test checks the window manager's part: it
 is the session's window manager, budgie-wm is not running, the panel,
 daemon and Raven come up, the panel's work area and workspace requests

@@ -1,6 +1,4 @@
-# Publish a GitHub release for a v* tag.  The packages are built and tested
-# by the CI workflow (called below) exactly as for any commit; the release
-# is created only when all of it passed, from those same artifacts.
+# Publish only the release archive produced by the same validated CI matrix.
 name: Release
 
 on:
@@ -16,29 +14,25 @@ concurrency:
 
 jobs:
   verify-tag:
-    name: Verify tag
+    name: Verify release version
     runs-on: ubuntu-24.04
-    container: debian:trixie
     timeout-minutes: 10
     steps:
-      - name: Install tools
-        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates dpkg-dev
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Tag matches configure.ac and debian/changelog
-        shell: bash
+      - name: Verify configure.ac and the Debian release changelog
         run: |
           set -euo pipefail
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          tag="${GITHUB_REF_NAME}"
-          ver="$(scripts/ci.sh version)"
-          echo "tag $tag -> Debian version $ver"
-          [ "$ver" = "${tag#v}-1" ]
-          [ "$(dpkg-parsechangelog -S Version)" = "$ver" ] || {
-            echo "debian/changelog has no $ver entry"; exit 1; }
-          [ "$(dpkg-parsechangelog -S Distribution)" = trixie ]
+          [ "$GITHUB_REF_NAME" = "$(scripts/ci.sh release-tag)" ]
+          [ "$(dpkg-parsechangelog -S Version)" = "$(scripts/ci.sh version --base)" ]
+          [ "$(dpkg-parsechangelog -S Distribution)" = 'bookworm trixie' ]
+          base="$(scripts/ci.sh version --base)"
+          for revision in deb12u1 deb13u1; do
+            dpkg --compare-versions "$base+$revision" gt 0.1.4-1
+            dpkg --compare-versions "${base%-*}~git20000101000000.0000000000-${base##*-}+$revision" lt "$base+$revision"
+          done
 
   ci:
     name: Build and test
@@ -46,62 +40,35 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   publish:
-    name: Publish release
+    name: Publish verified release
     needs: ci
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    # the only job allowed to write to the repository
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: openbox-budgie-${{ needs.ci.outputs.version }}-*
-          path: dist
-      - name: Collect release files
-        env:
-          VERSION: ${{ needs.ci.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir release
-          for arch in amd64 arm64; do
-            d="dist/openbox-budgie-$VERSION-$arch"
-            (cd "$d" && sha256sum -c SHA256SUMS)
-            cp "$d"/*.deb "$d"/*.changes "$d"/*.buildinfo release/
-            cp "$d"/source/* release/
-            cp "$d"/MANIFEST.txt "release/MANIFEST-$arch.txt"
-          done
-          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
-      - name: Create the release or attach the files to it
+          name: openbox-budgie-release-staging
+          path: staged
+      - name: Publish from the staged assets
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.ci.outputs.version }}
         run: |
           set -euo pipefail
-          cat > notes.md <<NOTES
-          Openbox Budgie ${TAG#v} for Debian 13 (trixie), amd64 and arm64.
+          cat > notes.md <<'NOTES'
+          Openbox Budgie for Debian Bookworm and Trixie on amd64, arm64 and armhf.
 
-          Install (64-bit PC: amd64; 64-bit ARM: arm64):
+          Download the window manager and its session package for your suite.
+          The manifest identifies the actual uploaded names and Debian versions.
+          Verify the downloads with SHA256SUMS and install the pair with `apt install ./FILE.deb ./SESSION.deb`.
 
-              sha256sum -c --ignore-missing SHA256SUMS
-              sudo apt install ./openbox-budgie_${VERSION}_amd64.deb ./openbox-budgie-session_${VERSION}_all.deb
-              sudo apt install ./openbox-budgie_${VERSION}_arm64.deb ./openbox-budgie-session_${VERSION}_all.deb
-
-          Then log out and choose the "Budgie (Openbox Budgie)" session.
-          Source package, .changes, .buildinfo and build manifests are attached.
+          Log out and choose "Budgie (Openbox Budgie)" to start the add-on session.
+          The per-target build archives contain exact Debian source and provenance.
           NOTES
-          # A release may already exist for the tag (creating a release in
-          # the GitHub UI creates the tag that starts this workflow): attach
-          # the files to it and keep its title; add the notes if it has none.
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release/*
-            # a failed lookup stops the job (set -e) instead of looking empty
-            body="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
-            if [ -z "${body//[[:space:]]/}" ]; then
-              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
-            fi
-          else
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "Openbox Budgie ${TAG#v}" --notes-file notes.md release/*
-          fi
+          python3 scripts/debian_release.py publish staged \
+            --title "Openbox Budgie ${GITHUB_REF_NAME#v}" --notes-file notes.md \
+            --require-package openbox-budgie --require-package openbox-budgie-session

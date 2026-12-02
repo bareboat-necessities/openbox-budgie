@@ -2,7 +2,7 @@
 
 ## Building from source
 
-On Debian 13 (trixie):
+On Debian 12 (Bookworm) or Debian 13 (Trixie):
 
     sudo apt build-dep ./          # build dependencies from debian/control
     ./bootstrap
@@ -26,7 +26,7 @@ Openbox packages are unaffected.
 ## One entry point: `scripts/ci.sh`
 
 GitHub Actions only calls `scripts/ci.sh`, so every CI step can be run
-locally in a Debian 13 container:
+locally in the official Debian image for the target suite:
 
     docker run --rm -it -v "$PWD":/src -w /src debian:trixie bash
     apt-get update && apt-get install -y git
@@ -42,26 +42,29 @@ locally in a Debian 13 container:
     scripts/ci.sh sanitizer out/sanitizer    # ASan/UBSan build + tests
     scripts/ci.sh manifest out amd64         # MANIFEST.txt + SHA256SUMS
 
-On arm64 use `binary ... any`: the architecture-independent
-`openbox-budgie-session` package is built once, on amd64.
+For arm64 and armhf, use `binary ... any`. The architecture-independent
+`openbox-budgie-session` package is built once per suite on amd64. The
+session package must come from the same suite as the window manager.
 
 The source package is built from the committed tree (`git archive HEAD`);
 commit before building.
 
 ## Versions
 
-* `configure.ac` holds the upstream version of the next release
-  (`AC_INIT([openbox-budgie], [0.1.4])`).
-* A commit tagged `vX.Y.Z` builds Debian version `X.Y.Z-1`; the tag must
-  match `configure.ac`, otherwise the build fails.
-* Any other commit builds `X.Y.Z~git<UTC commit time>.<sha10>-1`, e.g.
-  `0.1.0~git20261201093000.0123456789-1`.  It sorts before the release and
-  after older snapshots, so apt upgrades snapshot → snapshot → release.
-  `scripts/ci.sh source` adds the snapshot changelog entry; the committed
-  `debian/changelog` only has release entries.
-* The binary carries the build id (`openbox-budgie --version`), and every
-  build's `MANIFEST.txt` records the fork commit, the upstream base,
-  distribution, compiler and library versions.
+* `configure.ac` holds the upstream version of the next release. For a
+  `vX.Y.Z` tag, the top committed `debian/changelog` entry must be `X.Y.Z-1`
+  (or the applicable Debian revision) for both `bookworm trixie`.
+* `scripts/ci.sh source` writes the target suite and appends `+deb12u1` or
+  `+deb13u1` to the source version before creating the `.dsc`. This also
+  sets the binary versions. For example, Trixie's `0.1.5-1+deb13u1` sorts
+  above `0.1.4-1`, the newest published version before the release contract.
+  Verify with `dpkg --compare-versions 0.1.5-1+deb13u1 gt 0.1.4-1`.
+* Snapshots use `X.Y.Z~git<UTC commit time>.<sha10>-1+deb12u1` (or the
+  corresponding Trixie suffix), ordering below their tagged release.
+* The Debian version is the package's internal control field. Displayed
+  asset names may be normalized by GitHub and are recorded after upload.
+* Different binary bytes require a new Debian version and a new release tag.
+  A repeated publication with identical bytes skips existing assets.
 
 ## Packaging
 
@@ -84,45 +87,42 @@ commit before building.
 
 ## CI (`.github/workflows/ci.yml`)
 
-Runs on pull requests, pushes and manual dispatch:
-
-1. **check** – static checks.
-2. **source** – the source package, built once.
-3. **build-amd64** (`ubuntu-24.04`) and **build-arm64**
-   (`ubuntu-24.04-arm`) – native builds in `debian:trixie` containers from
-   that same `.dsc`, unit tests during the build, lintian.
-4. **autopkgtest** (amd64, arm64) – a fresh trixie container runs
-   `debian/tests` with autopkgtest's null runner: the built `.deb`s and
-   each test's dependencies are installed with apt, then the smoke test,
-   the integration suite and the real Budgie session test run against the
-   installed packages.
-5. **install** (amd64, arm64) – another fresh container installs an older
-   build, upgrades to this one (user configuration and a modified conffile
-   kept), co-installs Debian's `openbox`, reinstalls, removes and purges.
-6. **sanitizer** – ASan/UBSan build with the unit and integration tests;
-   any sanitizer report fails the job.
-7. **artifacts** – only when everything above passed: per architecture,
-   `.deb`s (including the `all` package), `.changes`, `.buildinfo`, the
-   source package, `SHA256SUMS`, `MANIFEST.txt`, build/lintian/test logs,
-   retained 30 days, named `openbox-budgie-<version>-<arch>`.  The
-   intermediate `build-<arch>`, `autopkgtest-<arch>`, `install-test-<arch>`
-   and `sanitizer` artifacts are kept even when a later job fails.
-
-Actions are pinned to commit SHAs, the token is read-only, every job has a
-timeout and older runs of the same branch are cancelled.
+1. Static checks and the shared release publisher's unit tests run in Trixie.
+2. Source packaging generates a `.dsc` and tarballs for each suite from the
+   exact commit. Builds verify the container's suite and Debian architecture.
+3. The six targets build their binaries and run unit tests and Lintian in
+   matching official Debian containers. amd64 and arm64 run natively. armhf
+   uses the official ARMv7 Debian container under QEMU. Each suite's amd64
+   build also produces the architecture-independent session package.
+4. A fresh target container runs the installed smoke, integration and real
+   Budgie session autopkgtests. A separate fresh target container tests
+   package installation, upgrade, reinstall, removal, purge and
+   co-installation with official Openbox and Budgie.
+5. amd64 runs ASan/UBSan in both suites with unit and integration tests.
+6. After those gates pass, CI stages and verifies `debian-packages.json`,
+   `SHA256SUMS` and the exact files intended for release. Download
+   `openbox-budgie-release-staging` and run
+   `python3 scripts/debian_release.py verify PATH --require-package openbox-budgie --require-package openbox-budgie-session`
+   for a local check. The per-target `openbox-budgie-<suite>-<arch>`
+   artifacts retain their packages, source, build provenance and test logs.
 
 ## Releases (`.github/workflows/release.yml`)
 
-1. Update `configure.ac` (`AC_INIT` version) and add a `debian/changelog`
-   entry `X.Y.Z-1` (distribution `trixie`); merge to `main`.
-2. Tag the merge commit and push the tag:
-
-       git tag -s vX.Y.Z -m "Openbox Budgie X.Y.Z"
-       git push origin vX.Y.Z
-
-3. The release workflow builds and tests exactly as CI does, and only when
-   every job passed, the `publish` job (the only one with `contents: write`)
-   creates the GitHub release with the `.deb`s for both architectures, the
-   source package, `.changes`, `.buildinfo`, `SHA256SUMS` and
-   `MANIFEST.txt`.  It refuses tags that do not match `configure.ac` or the
-   changelog.
+1. Merge the intended version in `configure.ac` and `debian/changelog` and
+   push a matching `vX.Y.Z` tag pointing at the merge commit.
+2. The tag invokes the same CI gates and stages the exact tested files.
+   Only the last job has repository write access. It resolves the tag to
+   the source commit, uploads into a draft, verifies assets and records
+   their returned names in the manifest before publishing the release.
+3. The release includes `debian-packages.json`, `SHA256SUMS`, and one
+   per-target build archive containing the `.dsc`, source tarballs,
+   `.changes`, `.buildinfo` and build manifest. The archive uses the original
+   Debian filenames to retain the relationships between its files. Debug
+   symbol packages are available in the upstream release and omitted from
+   the mirror manifest. The manifest includes both runtime package names,
+   with a session package for each explicit suite and `architecture: all`.
+4. Retry a failed publication job using the same staged artifact. The
+   publisher verifies already-uploaded assets and uploads missing assets.
+   A byte conflict fails publication and keeps the conflicting asset intact.
+   Inspect the conflict and use a new package revision and release for changed
+   binaries. Existing releases before v0.1.5 retain their original assets.
