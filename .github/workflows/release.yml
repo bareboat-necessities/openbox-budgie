@@ -71,4 +71,4 @@ jobs:
           NOTES
           python3 scripts/debian_release.py publish staged \
             --title "Openbox Budgie ${GITHUB_REF_NAME#v}" --notes-file notes.md \
-            --spec debian-package-spec.json
+            --spec embarcos-pkg.json

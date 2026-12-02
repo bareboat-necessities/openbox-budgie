@@ -71,7 +71,7 @@ commit before building.
 `debian/` is a regular debhelper (compat 13) packaging, format
 `3.0 (quilt)`: the upstream tarball is `git archive` without `debian/`.
 
-The root [debian-package-spec.json](../debian-package-spec.json) declares this
+The root [embarcos-pkg.json](../embarcos-pkg.json) declares this
 repository's supported suites, target architectures and runtime packages for
 the [EmbarcOS package registry](https://github.com/EmbarcOS/embarcos-repo-deb).
 The spec is committed on the default branch and at every compatible release
@@ -112,7 +112,7 @@ filenames, Debian versions, sizes and hashes generated from each tested build.
    `SHA256SUMS` and the exact files intended for release. Staging and
    publication require the generated manifest to match the checked-in spec. Download
    `openbox-budgie-release-staging` and run
-   `python3 scripts/debian_release.py verify PATH --spec debian-package-spec.json`
+   `python3 scripts/debian_release.py verify PATH --spec embarcos-pkg.json`
    for a local check. The per-target `openbox-budgie-<suite>-<arch>`
    artifacts retain their packages, source, build provenance and test logs.
 

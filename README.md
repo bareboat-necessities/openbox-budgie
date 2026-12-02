@@ -53,7 +53,7 @@ suite's `all` session package, and verify them against `SHA256SUMS`:
     sha256sum -c --ignore-missing SHA256SUMS
     sudo apt install ./WINDOW-MANAGER.deb ./SESSION.deb
 
-The checked-in [Debian package spec](debian-package-spec.json) declares the
+The checked-in [Debian package spec](embarcos-pkg.json) declares the
 package and target coverage that the EmbarcOS registry reads.
 
 Builds from a pull request or branch are in the workflow run's artifacts

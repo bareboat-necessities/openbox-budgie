@@ -154,7 +154,7 @@ class PublisherTests(unittest.TestCase):
 
     def test_checked_in_spec_matches_debian_control(self):
         root = Path(__file__).resolve().parents[1]
-        path = root / "debian-package-spec.json"
+        path = root / "embarcos-pkg.json"
         spec = release.load_spec(path, "bareboat-necessities/openbox-budgie")
         release.validate_spec_control(spec, root / "debian" / "control")
         spec["packages"]["openbox-budgie-session"] = "any"
@@ -162,7 +162,7 @@ class PublisherTests(unittest.TestCase):
             release.validate_spec_control(spec, root / "debian" / "control")
 
     def test_invalid_spec_is_rejected(self):
-        path = self.root / "debian-package-spec.json"
+        path = self.root / "embarcos-pkg.json"
         for field, value in (("schema", True), ("manifest", "other.json"), ("suites", ["bookworm"]),
                              ("architectures", ["amd64", "amd64", "arm64"]),
                              ("packages", {"example": "amd64"})):

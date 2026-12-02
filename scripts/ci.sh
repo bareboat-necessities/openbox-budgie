@@ -138,7 +138,7 @@ cmd_check() {
     done
     python3 -m py_compile tests/integration/*.py tests/integration/clients/*.py \
         tests/session/*.py scripts/*.py || rc=1
-    python3 scripts/debian_release.py verify-spec debian-package-spec.json \
+    python3 scripts/debian_release.py verify-spec embarcos-pkg.json \
         --repository "${GITHUB_REPOSITORY:-bareboat-necessities/openbox-budgie}" --control debian/control || rc=1
     PYTHONPATH=scripts python3 -m unittest discover -s tests -p test_debian_release.py || rc=1
     # the upstream baseline recorded in the build matches the provenance
