@@ -43,8 +43,8 @@ locally in the official Debian image for the target suite:
     scripts/ci.sh manifest out amd64         # MANIFEST.txt + SHA256SUMS
 
 For arm64 and armhf, use `binary ... any`. The architecture-independent
-`openbox-budgie-session` package is built once per suite on amd64. The
-session package must come from the same suite as the window manager.
+`openbox-budgie-session` and `openbox-budgie-src` packages are built once
+per suite on amd64. Use the same suite as the window manager.
 
 The source package is built from the committed tree (`git archive HEAD`);
 commit before building.
@@ -54,13 +54,13 @@ commit before building.
 * `configure.ac` holds the upstream version of the next release. For a
   `vX.Y.Z` tag, the top committed `debian/changelog` entry must be `X.Y.Z-1`
   (or the applicable Debian revision) for both `bookworm trixie`.
-* `scripts/ci.sh source` writes the target suite and appends `+deb12u1` or
-  `+deb13u1` to the source version before creating the `.dsc`. This also
-  sets the binary versions. For example, Trixie's `0.1.5-1+deb13u1` sorts
-  above `0.1.4-1`, the newest published version before the release contract.
-  Verify with `dpkg --compare-versions 0.1.5-1+deb13u1 gt 0.1.4-1`.
-* Snapshots use `X.Y.Z~git<UTC commit time>.<sha10>-1+deb12u1` (or the
-  corresponding Trixie suffix), ordering below their tagged release.
+* `scripts/ci.sh source` writes the target suite and appends
+  `+deb12u1+YYYYMMDDHHmm` for Bookworm or `+deb13u1+YYYYMMDDHHmm` for Trixie
+  before creating the `.dsc`. The minute comes from the source commit in
+  UTC, so every architecture and retry uses the same version. For example,
+  `0.1.6-1+deb13u1+202612021936` sorts above `0.1.5-1+deb13u1`.
+* Snapshots add `~git<UTC commit time>.<sha10>` to the upstream component,
+  ordering below their tagged release.
 * The Debian version is the package's internal control field. Displayed
   asset names may be normalized by GitHub and are recorded after upload.
 * Different binary bytes require a new Debian version and a new release tag.
@@ -85,6 +85,9 @@ binary filenames, Debian versions, sizes and hashes from the tested builds.
 * `openbox-budgie-session` (all): `/usr/bin/openbox-budgie-session`,
   `/usr/share/xsessions/openbox-budgie.desktop`, the budgie-session
   definition and the window manager's session component.
+* `openbox-budgie-src` (all): the `.dsc` and referenced source tarballs
+  in `/usr/src/openbox-budgie/`. Use `dpkg-source -x` on the installed `.dsc`
+  to unpack the source for rebuilding.
 * Hardening: `DEB_BUILD_MAINT_OPTIONS = hardening=+all`.
 * No file collides with `openbox`, `openbox-*`, `budgie-*` packages; no
   alternatives, diversions or default-session changes.
@@ -102,11 +105,12 @@ binary filenames, Debian versions, sizes and hashes from the tested builds.
 3. The six targets build their binaries and run unit tests and Lintian in
    matching official Debian containers. amd64 and arm64 run natively. armhf
    uses the official ARMv7 Debian container under QEMU. Each suite's amd64
-   build also produces the architecture-independent session package.
+   build also produces the architecture-independent session and source packages.
 4. A fresh target container runs the installed smoke, integration and real
    Budgie session autopkgtests. A separate fresh target container tests
    package installation, upgrade, reinstall, removal, purge and
-   co-installation with official Openbox and Budgie.
+   co-installation with official Openbox and Budgie. It extracts the installed
+   source package with `dpkg-source` to verify the tarballs against the `.dsc`.
 5. amd64 runs ASan/UBSan in both suites with unit and integration tests.
 6. After those gates pass, CI stages and verifies `debian-packages.json`,
    `SHA256SUMS` and the exact files intended for release. Staging and
@@ -130,8 +134,9 @@ binary filenames, Debian versions, sizes and hashes from the tested builds.
    `.changes`, `.buildinfo` and build manifest. The archive uses the original
    Debian filenames to retain the relationships between its files. Debug
    symbol packages are available in the upstream release and omitted from
-   the mirror manifest. The manifest includes both runtime package names,
-   with a session package for each explicit suite and `architecture: all`.
+   the mirror manifest. The manifest includes the window manager, session and
+   installable source package. Each suite has one session package and one source
+   package with `architecture: all`.
 4. Retry a failed publication job using the same staged artifact. The
    publisher verifies already-uploaded assets and uploads missing assets.
    A byte conflict fails publication and keeps the conflicting asset intact.

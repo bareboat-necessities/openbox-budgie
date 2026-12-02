@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 
 import debian_release as release
@@ -116,7 +117,7 @@ class PublisherTests(unittest.TestCase):
                        "release_tag": self.flags.tag, "name": "Example",
                        "description": "Example package suite."}
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
-            version = f"1.0.0-1+deb{deb_number}u1"
+            version = f"1.0.0-1+deb{deb_number}u1+202612021936"
             for arch in ("amd64", "arm64", "armhf"):
                 self.build(suite, "example", arch, version)
             self.build(suite, "example-session", "all", version)
@@ -240,6 +241,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual({item["asset"] for item in uploaded_packages},
                          {name for name in api.uploaded if "-dbgsym" not in name and name.endswith(".deb")})
         self.assertTrue(all("+" not in item["asset"] and "+" in item["version"] for item in uploaded_packages))
+        self.assertTrue(all(item["version"].endswith("+202612021936") for item in uploaded_packages))
         checksums = api.contents[api.uploaded[release.CHECKSUMS]["id"]].decode()
         self.assertEqual({line.split("  ", 1)[1] for line in checksums.splitlines()},
                          api.uploaded.keys() - {release.CHECKSUMS})
@@ -330,6 +332,18 @@ class PublisherTests(unittest.TestCase):
             release.publish(self.publish_args, api)
         self.assertTrue(api.release["draft"])
         self.assertEqual(len(api.uploaded), 0)
+
+    def test_upload_keeps_prefix_in_display_label_only(self):
+        api = release.GitHub(self.marker["url"], "fixture-token")
+        name = "example_1.0.0-1+deb12u1+202612021936_amd64.deb"
+        with patch.object(api, "_json") as request:
+            api.upload(7, name, self.notes)
+        method, endpoint = request.call_args.args
+        self.assertEqual(method, "POST")
+        self.assertEqual(parse_qs(urlsplit(endpoint).query), {
+            "name": [name],
+            "label": [f"debian-release:{name}"],
+        })
 
     def test_asset_redirect_drops_credentials_and_rejects_other_hosts(self):
         handler = release.GitHubAssetRedirect()

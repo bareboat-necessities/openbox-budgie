@@ -66,8 +66,10 @@ jobs:
           [ "$(dpkg-parsechangelog -S Version)" = "$(scripts/ci.sh version --base)" ]
           [ "$(dpkg-parsechangelog -S Distribution)" = 'bookworm trixie' ]
           base="$(scripts/ci.sh version --base)"
-          for revision in deb12u1 deb13u1; do
-            dpkg --compare-versions "$base+$revision" gt 0.1.4-1
+          timestamp="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)"
+          for suite_revision in deb12u1 deb13u1; do
+            revision="$suite_revision+$timestamp"
+            dpkg --compare-versions "$base+$revision" gt "0.1.5-1+$suite_revision"
             dpkg --compare-versions "${base%-*}~git20000101000000.0000000000-${base##*-}+$revision" lt "$base+$revision"
           done
           printf 'release_tag=%s\nsource_commit=%s\n' "$tag" "$source_commit" >> "$GITHUB_OUTPUT"
@@ -112,9 +114,11 @@ jobs:
           Verify the downloads with SHA256SUMS and install the pair with `apt install ./FILE.deb ./SESSION.deb`.
 
           Log out and choose "Budgie (Openbox Budgie)" to start the add-on session.
-          The per-target build archives contain exact Debian source and provenance.
+          The optional openbox-budgie-src package installs the Debian source files in /usr/src/openbox-budgie/.
+          The per-target build archives also include the Debian source and build provenance.
           NOTES
           python3 scripts/debian_release.py publish staged \
             --title "Openbox Budgie ${RELEASE_TAG#v}" --notes-file notes.md \
             --require-package openbox-budgie --require-package openbox-budgie-session \
+            --require-package openbox-budgie-src \
             --marker embarcos-pkg.json

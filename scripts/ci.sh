@@ -70,13 +70,14 @@ base_version() {
 }
 
 suite_revision() {
-    local suite revision
+    local suite revision timestamp
     suite="$(target_suite)"
     case "$suite" in
         bookworm) revision=deb12u1 ;;
         trixie) revision=deb13u1 ;;
     esac
-    printf '%s\n' "$revision"
+    timestamp="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)"
+    printf '%s+%s\n' "$revision" "$timestamp"
 }
 
 debian_version() {
@@ -147,11 +148,12 @@ cmd_check() {
 }
 
 cmd_source() {
-    local out="${1:?output dir}" version="${2:-}" up tmp src suite date commit changelog version_in_tree
+    local out="${1:?output dir}" version="${2:-}" up tmp src suite revision date commit changelog version_in_tree
     [ -n "$version" ] || version="$(debian_version)"
     dpkg --validate-version "$version"
     suite="$(target_suite)"
-    [[ "$version" = *+"$(suite_revision)" ]] || die "version does not match $suite: $version"
+    revision="$(suite_revision)"
+    [[ "$version" = *+"$revision" ]] || die "version does not match $suite and source commit: $version"
     date="$(TZ=UTC LC_ALL=C git log -1 --format=%cd --date=rfc-local)"
     commit="$(git rev-parse HEAD)"
     up="${version%-*}"
@@ -171,7 +173,7 @@ cmd_source() {
     version_in_tree="$(dpkg-parsechangelog -l "$changelog" -S Version)"
     # Use the source commit's time so a retry can produce identical source
     # assets. Keep the original release notes and previous changelog.
-    if [ "${version%+*}" = "$version_in_tree" ]; then
+    if [ "${version%+"$revision"}" = "$version_in_tree" ]; then
         sed -i "1s/^openbox-budgie ([^)]*) [^;]*;/openbox-budgie ($version) $suite;/" "$changelog"
     else
         {
@@ -189,6 +191,53 @@ cmd_source() {
     echo "source package: $out/openbox-budgie_${version}.dsc"
 }
 
+# The full build also produces an installable copy of the exact Debian sources
+# that dpkg-source verified before building the architecture-dependent packages.
+build_source_deb() (
+    local dsc="$1" out="$2" tree="$3" tmp root data doc name version maintainer epoch file installed_size
+    local files
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    root="$tmp/package"
+    name=openbox-budgie-src
+    data="$root/usr/src/openbox-budgie"
+    doc="$root/usr/share/doc/$name"
+    install -d "$data" "$doc" "$root/DEBIAN"
+    install -m 0644 "$dsc" "$data/"
+    mapfile -t files < <(awk '
+        /^Checksums-Sha256:/ { checksums = 1; next }
+        checksums && /^[[:blank:]]/ { print $3; next }
+        checksums { exit }
+    ' "$dsc")
+    ((${#files[@]})) || die "no source tarballs listed in $dsc"
+    for file in "${files[@]}"; do
+        [[ "$file" =~ ^openbox-budgie_[A-Za-z0-9.+~_-]+\.tar\.[a-z0-9]+$ ]] || die "invalid source filename: $file"
+        install -m 0644 "${dsc%/*}/$file" "$data/"
+    done
+    install -m 0644 "$tree/debian/copyright" "$doc/"
+    gzip -9n < "$tree/debian/changelog" > "$doc/changelog.Debian.gz"
+    version="$(dpkg-parsechangelog -l "$tree/debian/changelog" -S Version)"
+    maintainer="$(sed -n '/^Maintainer: /{s///;p;q;}' "$tree/debian/control")"
+    epoch="$(dpkg-parsechangelog -l "$tree/debian/changelog" -S Timestamp)"
+    installed_size="$(du --apparent-size -sk "$root/usr" | cut -f 1)"
+    cat > "$root/DEBIAN/control" <<EOF
+Package: $name
+Source: openbox-budgie
+Version: $version
+Architecture: all
+Maintainer: $maintainer
+Section: devel
+Priority: optional
+Installed-Size: $installed_size
+Description: Debian source files for Openbox Budgie
+ This package contains the Debian source control file and tarballs used to
+ build Openbox Budgie. Run dpkg-source -x on the installed .dsc file to
+ unpack the source and Debian packaging.
+EOF
+    (cd "$root" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+    SOURCE_DATE_EPOCH="$epoch" dpkg-deb --root-owner-group -Zxz --build "$root" "$out"
+)
+
 cmd_binary() {
     local dsc="${1:?dsc}" out="${2:?output dir}" mode="${3:-full}" tmp
     mkdir -p "$out"
@@ -203,6 +252,7 @@ cmd_binary() {
         (cd "$tmp/src" && dpkg-buildpackage -B -us -uc)
     else
         (cd "$tmp/src" && dpkg-buildpackage -b -us -uc)
+        build_source_deb "$dsc" "$out" "$tmp/src"
     fi
     cp "$tmp"/*.deb "$tmp"/*.changes "$tmp"/*.buildinfo "$out"/
     rm -rf "$tmp"
@@ -211,7 +261,7 @@ cmd_binary() {
 
 cmd_lintian() {
     local dir="${1:?dir}" c rc=0
-    for c in "$dir"/*.changes "$dir"/*.dsc; do
+    for c in "$dir"/*.changes "$dir"/*.dsc "$dir"/openbox-budgie-src_*.deb; do
         [ -e "$c" ] || continue
         lintian --fail-on error --display-info --pedantic \
             --suppress-tags-from-file debian/lintian-ci-suppressions "$c" \
@@ -243,13 +293,17 @@ cmd_integration() {
 }
 
 cmd_autopkgtest() {
-    local dir="${1:?package dir}" out="${2:?output dir}" rc=0
+    local dir="${1:?package dir}" out="${2:?output dir}" rc=0 deb
+    local debs=()
     apt-get update
     apt-get install -y --no-install-recommends autopkgtest
     mkdir -p "$out"
     # the null runner uses this (throwaway) system: the packages and each
     # test's dependencies are installed with apt
-    autopkgtest --output-dir "$out/autopkgtest" "$dir"/*.deb "$dir"/*.dsc \
+    for deb in "$dir"/*.deb; do
+        [[ "${deb##*/}" == openbox-budgie-src_* ]] || debs+=("$deb")
+    done
+    autopkgtest --output-dir "$out/autopkgtest" "${debs[@]}" "$dir"/*.dsc \
         -- null || rc=$?
     # 8 = no tests ran; anything else non-zero is a failure
     return "$rc"
@@ -260,13 +314,14 @@ cmd_autopkgtest() {
 # openbox, reinstall, remove and purge.
 cmd_install_test() {
     local dir="${1:?package dir}" out="${2:?output dir}" tmp v old d f debs session_before wm_before
+    local dsc source_dir=/usr/src/openbox-budgie source_specs
     mkdir -p "$out"
     out="$(cd "$out" && pwd)"
     dir="$(cd "$dir" && pwd)"
     exec > >(tee "$out/install-test.log") 2>&1
     set -x
     apt-get update
-    apt-get install -y --no-install-recommends python3 openbox budgie-desktop
+    apt-get install -y --no-install-recommends python3 openbox budgie-desktop dpkg-dev
     tmp="$(mktemp -d)"
     debs=("$dir"/openbox-budgie_*.deb)
     v="$(dpkg-deb -f "${debs[0]}" Version)"
@@ -298,6 +353,12 @@ PY
     apt-get install -y -o Dpkg::Options::=--force-confold "$dir"/*.deb
     [ "$(dpkg-query -W -f='${Version}' openbox-budgie)" = "$v" ]
     [ "$(dpkg-query -W -f='${Version}' openbox-budgie-session)" = "$v" ]
+    [ "$(dpkg-query -W -f='${Version}' openbox-budgie-src)" = "$v" ]
+    source_specs=("$dir"/*.dsc)
+    [ "${#source_specs[@]}" = 1 ] || die "expected one source control file in $dir"
+    dsc="${source_specs[0]}"
+    cmp "$dsc" "$source_dir/${dsc##*/}"
+    dpkg-source -x "$source_dir/${dsc##*/}" "$tmp/source"
     grep -q 'local change' /etc/xdg/openbox-budgie/rc.xml
     grep -q 'user rc' /root/.config/openbox-budgie/rc.xml
     openbox-budgie --version
@@ -316,18 +377,19 @@ PY
     test -f /usr/share/xsessions/openbox-budgie.desktop
     dpkg -S /usr/bin/openbox /usr/bin/openbox-budgie
     # no file is shared with another package
-    for f in $(dpkg -L openbox-budgie openbox-budgie-session); do
+    for f in $(dpkg -L openbox-budgie openbox-budgie-session openbox-budgie-src); do
         [ -f "$f" ] || continue
         [ "$(dpkg -S "$f" | wc -l)" -eq 1 ] || { dpkg -S "$f"; exit 1; }
     done
     # reinstall
     apt-get install -y --reinstall "$dir"/*.deb
     # remove keeps conffiles, purge removes them; the user's files stay
-    apt-get remove -y openbox-budgie-session openbox-budgie
+    apt-get remove -y openbox-budgie-src openbox-budgie-session openbox-budgie
     test ! -e /usr/bin/openbox-budgie
+    test ! -e "$source_dir"
     test -f /etc/xdg/openbox-budgie/rc.xml
     command -v openbox
-    apt-get purge -y openbox-budgie-session openbox-budgie
+    apt-get purge -y openbox-budgie-src openbox-budgie-session openbox-budgie
     test ! -e /etc/xdg/openbox-budgie
     test ! -e /usr/share/xsessions/openbox-budgie.desktop
     test -f /usr/share/xsessions/budgie-desktop.desktop
