@@ -381,6 +381,15 @@ class GitHub:
         raise ReleaseError(f"GitHub pagination limit exceeded at {endpoint}")
 
     def find_release(self, tag):
+        try:
+            release = self.get(f"{self.prefix}/releases/tags/{quote(tag, safe='/')}")
+        except GitHubError as error:
+            if error.status != 404:
+                raise
+        else:
+            fail_unless(release["tag_name"] == tag, "GitHub returned a different release tag")
+            return release
+        # Drafts are visible in the release listing but not at the tag endpoint.
         return next((item for item in self.pages(f"{self.prefix}/releases")
                      if item["tag_name"] == tag), None)
 
@@ -472,20 +481,23 @@ def verify_uploaded(api, asset, name, size, sha256):
                 f"Existing asset {asset['name']} does not match {name}: bytes differ")
 
 
-def ensure_uploaded(api, release, name, path, sha256, require_exact_name=False):
-    release_id, draft = release["id"], release["draft"]
+def ensure_uploaded(api, release, name, path, sha256, *, allow_uploads, require_exact_name=False):
+    release_id = release["id"]
     size = path.stat().st_size
     for attempt in range(MAX_ATTEMPTS):
-        asset = existing_asset(api.assets(release_id), name)
+        assets = api.assets(release_id)
+        if allow_uploads and not release["draft"]:
+            allow_uploads = can_complete_release(release, assets)
+        asset = existing_asset(assets, name)
         try:
             if asset and asset["state"] == "starter":
-                fail_unless(draft and asset["size"] == 0
+                fail_unless(allow_uploads and asset["size"] == 0
                             and asset.get("label") == LABEL_PREFIX + name,
-                            f"Unowned or published starter asset for {name}; inspect the release manually")
+                            f"Unowned or protected starter asset for {name}; inspect the release manually")
                 api.delete_starter(asset["id"])
                 asset = None
             if asset is None:
-                fail_unless(draft, f"Published release is missing {name}; publish a new revision and tag")
+                fail_unless(allow_uploads, f"Published release is missing {name}; publish a new revision and tag")
                 uploaded = api.upload(release_id, name, path)
                 asset = existing_asset(api.assets(release_id), name)
                 fail_unless(asset is not None and asset["id"] == uploaded["id"],
@@ -529,6 +541,23 @@ def find_or_create_draft(api, manifest, title, notes):
             wait_retry(error, attempt)
 
 
+def can_complete_release(release, assets):
+    if release is None or release["draft"] or release["prerelease"]:
+        return False
+    manifest = existing_asset(assets, MANIFEST)
+    if manifest is not None and manifest["state"] == "uploaded":
+        return False
+    fail_unless(not release.get("immutable"), "The incomplete release is immutable; publish a new revision and tag")
+    return True
+
+
+def recovery_needed(api, tag):
+    release = api.find_release(tag)
+    if release is None or release["draft"] or release["prerelease"]:
+        return False
+    return can_complete_release(release, api.assets(release["id"]))
+
+
 def publish(args, api=None, marker=None):
     manifest, files, digests = verify(args.directory, args.require_package, marker)
     if api is None:
@@ -543,10 +572,22 @@ def publish(args, api=None, marker=None):
     notes = args.notes_file.read_text() if args.notes_file else f"Source commit: {manifest['source_commit']}."
     api.verify_tag(tag, manifest["source_commit"])
     release = find_or_create_draft(api, manifest, args.title or tag, notes)
+    release_assets = api.assets(release["id"]) if not release["draft"] else []
+    completing = can_complete_release(release, release_assets)
+    allow_uploads = release["draft"] or completing
+    if completing:
+        # Check attached binaries and provenance for conflicts before uploads.
+        for name, path in files.items():
+            if name in {MANIFEST, CHECKSUMS}:
+                continue
+            asset = existing_asset(release_assets, name)
+            if asset is not None and asset["state"] == "uploaded":
+                verify_uploaded(api, asset, name, path.stat().st_size, digests[name])
+
     names = {}
     for name, path in sorted(files.items()):
         if name not in {MANIFEST, CHECKSUMS}:
-            names[name] = ensure_uploaded(api, release, name, path, digests[name])
+            names[name] = ensure_uploaded(api, release, name, path, digests[name], allow_uploads=allow_uploads)
     fail_unless(len({name.lower() for name in names.values()}) == len(names),
                 "GitHub normalized multiple assets to the same destination name")
     for entry in manifest["packages"]:
@@ -563,12 +604,15 @@ def publish(args, api=None, marker=None):
         checksums_path.write_bytes(checksum_bytes(published_digests))
         # The manifest is the eligibility marker. Upload it only after every
         # distributed binary, supporting asset, and checksum file is verified.
-        ensure_uploaded(api, release, CHECKSUMS, checksums_path, file_sha256(checksums_path), True)
-        ensure_uploaded(api, release, MANIFEST, manifest_path, published_digests[MANIFEST], True)
+        ensure_uploaded(api, release, CHECKSUMS, checksums_path, file_sha256(checksums_path),
+                        allow_uploads=allow_uploads, require_exact_name=True)
+        api.verify_tag(tag, manifest["source_commit"])
+        ensure_uploaded(api, release, MANIFEST, manifest_path, published_digests[MANIFEST],
+                        allow_uploads=allow_uploads, require_exact_name=True)
     if not release["draft"]:
-        print(f"Published release {tag} already contains all verified assets")
+        print(f"Completed published release {tag}" if completing
+              else f"Published release {tag} already contains all verified assets")
         return
-    api.verify_tag(tag, manifest["source_commit"])
     for attempt in range(MAX_ATTEMPTS):
         try:
             result = api.publish_draft(release["id"])
@@ -597,7 +641,7 @@ def main():
     prepare.add_argument("--output", type=Path, required=True)
     check = commands.add_parser("verify", help="verify staged artifacts and all target coverage")
     check.add_argument("directory", type=Path)
-    upload = commands.add_parser("publish", help="upload verified artifacts and publish a complete draft")
+    upload = commands.add_parser("publish", help="publish verified assets to a draft or complete a public release")
     upload.add_argument("directory", type=Path)
     upload.add_argument("--title")
     upload.add_argument("--notes-file", type=Path)
@@ -608,6 +652,8 @@ def main():
     marker_check.add_argument("marker", type=Path)
     marker_check.add_argument("--repository", required=True)
     marker_check.add_argument("--tag", required=True)
+    recovery = commands.add_parser("needs-completion", help="check for a published release without a manifest")
+    recovery.add_argument("--marker", type=Path, required=True)
     args = cli.parse_args()
     try:
         marker = load_marker(args.marker) if args.marker else None
@@ -619,6 +665,10 @@ def main():
         elif args.command == "verify-marker":
             validate_marker_reference(marker, args.repository, args.tag)
             print(f"Verified package marker {args.marker}")
+        elif args.command == "needs-completion":
+            token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+            fail_unless(token, "Set GH_TOKEN or GITHUB_TOKEN to check release status")
+            print(str(recovery_needed(GitHub(marker["url"], token), marker["release_tag"])).lower())
         else:
             publish(args, marker=marker)
     except (ReleaseError, OSError, ValueError, subprocess.SubprocessError) as error:
