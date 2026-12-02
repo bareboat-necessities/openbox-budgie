@@ -71,4 +71,4 @@ jobs:
           NOTES
           python3 scripts/debian_release.py publish staged \
             --title "Openbox Budgie ${GITHUB_REF_NAME#v}" --notes-file notes.md \
-            --require-package openbox-budgie --require-package openbox-budgie-session
+            --spec debian-package-spec.json

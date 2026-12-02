@@ -39,5 +39,5 @@ python3 scripts/debian_release.py stage \
     --tag "$(scripts/ci.sh release-tag)" \
     --source-commit "$(git rev-parse HEAD)" \
     --suite-dir "bookworm=$output/bookworm" --suite-dir "trixie=$output/trixie" \
-    --require-package openbox-budgie --require-package openbox-budgie-session \
+    --spec debian-package-spec.json \
     "${supporting[@]}" --output "$output/staged"

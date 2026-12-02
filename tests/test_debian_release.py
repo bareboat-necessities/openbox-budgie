@@ -112,6 +112,10 @@ class PublisherTests(unittest.TestCase):
         )
         self.publish_args = argparse.Namespace(directory=self.staged, notes_file=self.notes,
                                                title="Example", require_package=self.flags.require_package)
+        self.spec = {"schema": 1, "repository": "https://github.com/bareboat-necessities/example",
+                     "manifest": release.MANIFEST, "suites": list(release.SUITES),
+                     "architectures": sorted(release.ARCHITECTURES),
+                     "packages": {"example": "any", "example-session": "all"}}
         for suite, deb_number in (("bookworm", 12), ("trixie", 13)):
             version = f"1.0.0-1+deb{deb_number}u1"
             for arch in ("amd64", "arm64", "armhf"):
@@ -132,21 +136,58 @@ class PublisherTests(unittest.TestCase):
                        check=True, stdout=subprocess.DEVNULL)
 
     def test_staging_uses_internal_metadata_and_keeps_debug_support(self):
-        release.stage(self.flags)
-        manifest, files, _ = release.verify(self.staged)
+        release.stage(self.flags, self.spec)
+        manifest, files, _ = release.verify(self.staged, spec=self.spec)
         self.assertEqual(len(manifest["packages"]), 8)
         self.assertEqual(sum("-dbgsym" in name for name in files), 2)
         self.assertEqual({item["architecture"] for item in manifest["packages"]},
                          {"all", "armhf", "arm64", "amd64"})
         self.assertTrue(all(item["version"].startswith("1.0.0-1+deb")
                             and "misleading" in item["asset"] for item in manifest["packages"]))
-        schema = Path(__file__).with_name("debian-packages.schema.json")
+        schema = Path(__file__).resolve().parents[1] / "scripts" / "debian-packages.schema.json"
         if schema.is_file():
             try:
                 import jsonschema
             except ModuleNotFoundError:
                 return
             jsonschema.Draft202012Validator(json.loads(schema.read_text())).validate(manifest)
+
+    def test_checked_in_spec_matches_debian_control(self):
+        root = Path(__file__).resolve().parents[1]
+        path = root / "debian-package-spec.json"
+        spec = release.load_spec(path, "bareboat-necessities/openbox-budgie")
+        release.validate_spec_control(spec, root / "debian" / "control")
+        spec["packages"]["openbox-budgie-session"] = "any"
+        with self.assertRaisesRegex(release.ReleaseError, "differ from the package spec"):
+            release.validate_spec_control(spec, root / "debian" / "control")
+
+    def test_invalid_spec_is_rejected(self):
+        path = self.root / "debian-package-spec.json"
+        for field, value in (("schema", True), ("manifest", "other.json"), ("suites", ["bookworm"]),
+                             ("architectures", ["amd64", "amd64", "arm64"]),
+                             ("packages", {"example": "amd64"})):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({**self.spec, field: value}))
+                with self.assertRaises(release.ReleaseError):
+                    release.load_spec(path)
+
+    def test_manifest_must_match_spec_before_publish(self):
+        release.stage(self.flags, self.spec)
+        api = FakeGitHub()
+        self.spec["packages"]["example-session"] = "any"
+        with self.assertRaisesRegex(release.ReleaseError, "architectures differ from the package spec"):
+            release.publish(self.publish_args, api, self.spec)
+        self.assertEqual(api.events, [])
+        self.spec["packages"]["extra-package"] = "all"
+        with self.assertRaisesRegex(release.ReleaseError, "package names differ from the package spec"):
+            release.verify(self.staged, spec=self.spec)
+
+    def test_full_git_object_ids(self):
+        for length in (40, 64):
+            release.validate_coordinates(self.spec["repository"], "v1.0.0", "a" * length)
+        for length in (39, 41, 63, 65):
+            with self.assertRaisesRegex(release.ReleaseError, "Expected full source commit SHA"):
+                release.validate_coordinates(self.spec["repository"], "v1.0.0", "a" * length)
 
     def test_reject_missing_target(self):
         for path in (self.inputs / "trixie").glob("*armhf.deb"):

@@ -34,10 +34,11 @@ ASSET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]{0,199}", re.ASCII)
 DEB_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\.deb", re.ASCII)
 PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+.-]+", re.ASCII)
 VERSION = re.compile(r"[0-9A-Za-z.+:~-]+", re.ASCII)
-SHA1 = re.compile(r"[0-9a-f]{40}", re.ASCII)
+GIT_OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", re.ASCII)
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 MANIFEST_KEYS = {"schema", "repository", "tag", "source_commit", "packages"}
 PACKAGE_KEYS = {"asset", "suite", "package", "version", "architecture", "size", "sha256"}
+SPEC_KEYS = {"schema", "repository", "manifest", "suites", "architectures", "packages"}
 
 
 class ReleaseError(RuntimeError):
@@ -77,7 +78,47 @@ def validate_coordinates(repository, tag, commit):
     result = subprocess.run(["git", "check-ref-format", f"refs/tags/{tag}"], timeout=15,
                             capture_output=True)
     fail_unless(result.returncode == 0, f"Invalid Git tag: {tag!r}")
-    fail_unless(matches(SHA1, commit), f"Expected full source commit SHA, got {commit!r}")
+    fail_unless(matches(GIT_OBJECT_ID, commit), f"Expected full source commit SHA, got {commit!r}")
+
+
+def load_spec(path, repository=None):
+    spec = json.loads(path.read_bytes(), object_pairs_hook=json_pairs)
+    fail_unless(isinstance(spec, dict) and spec.keys() == SPEC_KEYS,
+                f"{path}: invalid package spec fields")
+    fail_unless(type(spec["schema"]) is int and spec["schema"] == 1,
+                f"{path}: unsupported package spec schema")
+    project = spec["repository"]
+    fail_unless(matches(REPOSITORY, project) and project == project.lower()
+                and project.rsplit("/", 1)[-1] not in {".", ".."} and not project.endswith(".git"),
+                f"{path}: invalid canonical repository URL")
+    if repository is not None:
+        expected = repository if repository.startswith("https://") else f"https://github.com/{repository}"
+        fail_unless(project == expected.lower(), f"{path}: repository differs from {expected}")
+    fail_unless(spec["manifest"] == MANIFEST, f"{path}: release manifest must be {MANIFEST}")
+    for field, expected in (("suites", set(SUITES)), ("architectures", ARCHITECTURES)):
+        targets = spec[field]
+        fail_unless(isinstance(targets, list) and all(isinstance(target, str) for target in targets)
+                    and len(targets) == len(expected) and set(targets) == expected,
+                    f"{path}: invalid {field}; expected {', '.join(sorted(expected))}")
+    packages = spec["packages"]
+    fail_unless(isinstance(packages, dict) and packages and all(
+        matches(PACKAGE_NAME, name) and not name.endswith("-dbgsym") and architecture in ("any", "all")
+        for name, architecture in packages.items()
+    ), f"{path}: expected package names mapped to any or all")
+    return spec
+
+
+def validate_spec_control(spec, path):
+    binaries = {}
+    for paragraph in re.split(r"\n[ \t]*\n", path.read_text(encoding="utf-8")):
+        package = re.search(r"^Package:[ \t]*(\S+)[ \t]*$", paragraph, re.MULTILINE)
+        if package:
+            name = package[1]
+            arch = re.search(r"^Architecture:[ \t]*(\S+)[ \t]*$", paragraph, re.MULTILINE)
+            fail_unless(arch and name not in binaries, f"{path}: invalid binary stanza for {name}")
+            binaries[name] = arch[1]
+    fail_unless(binaries == spec["packages"],
+                f"{path}: binary package names or architectures differ from the package spec")
 
 
 def binary_metadata(path, suite, name):
@@ -94,7 +135,7 @@ def binary_metadata(path, suite, name):
     }
 
 
-def validate_manifest(manifest, required=()):
+def validate_manifest(manifest, required=(), spec=None):
     fail_unless(isinstance(manifest, dict) and manifest.keys() == MANIFEST_KEYS,
                 "Invalid manifest fields")
     fail_unless(type(manifest["schema"]) is int and manifest["schema"] == 1,
@@ -133,11 +174,20 @@ def validate_manifest(manifest, required=()):
     packages = {package for _, package in by_target}
     missing = set(required) - packages
     fail_unless(not missing, f"Required distribution packages absent: {', '.join(sorted(missing))}")
+    if spec is not None:
+        fail_unless(manifest["repository"] == spec["repository"],
+                    "Manifest repository differs from the package spec")
+        fail_unless(packages == spec["packages"].keys(),
+                    "Manifest package names differ from the package spec")
     for package in sorted(packages):
         for suite in SUITES:
             versions = by_target[suite, package]
             fail_unless(versions.keys() in (ARCHITECTURES, {"all"}),
                         f"Incomplete target coverage for {suite}/{package}: {sorted(versions)}")
+            if spec is not None:
+                declared = {"all"} if spec["packages"][package] == "all" else ARCHITECTURES
+                fail_unless(versions.keys() == declared,
+                            f"{suite}/{package}: architectures differ from the package spec")
             fail_unless(len(set(versions.values())) == 1,
                         f"Architecture builds disagree on the Debian version for {suite}/{package}")
 
@@ -178,13 +228,13 @@ def verified_files(directory):
     return files
 
 
-def verify(directory, required=()):
+def verify(directory, required=(), spec=None):
     files = verified_files(directory)
     fail_unless({MANIFEST, CHECKSUMS} <= files.keys(), "Missing staged manifest or checksums")
     fail_unless(all(files[name].stat().st_size <= MAX_METADATA_SIZE for name in (MANIFEST, CHECKSUMS)),
                 "Staged manifest or checksum list exceeds size limit")
     manifest = json.loads(files[MANIFEST].read_bytes(), object_pairs_hook=json_pairs)
-    validate_manifest(manifest, required)
+    validate_manifest(manifest, required, spec)
     digests = {name: file_sha256(path) for name, path in files.items() if name != CHECKSUMS}
     fail_unless(files[CHECKSUMS].read_bytes() == checksum_bytes(digests), "Staged SHA256SUMS does not match files")
     distributed = {entry["asset"] for entry in manifest["packages"]}
@@ -217,7 +267,7 @@ def collect_sources(suite_dirs, supporting):
     return inputs + [(path, None) for path in supporting]
 
 
-def stage(args):
+def stage(args, spec=None):
     repository = args.repository
     if not repository.startswith("https://"):
         repository = f"https://github.com/{repository}"
@@ -255,12 +305,12 @@ def stage(args):
                     packages.append(entry)
         manifest = {"schema": 1, "repository": repository, "tag": args.tag,
                     "source_commit": args.source_commit, "packages": sorted(packages, key=lambda x: x["asset"])}
-        validate_manifest(manifest, args.require_package)
+        validate_manifest(manifest, args.require_package, spec)
         (work / MANIFEST).write_bytes(manifest_bytes(manifest))
         files = verified_files(work)
         (work / CHECKSUMS).write_bytes(checksum_bytes(
             {name: file_sha256(path) for name, path in files.items()}))
-        verify(work, args.require_package)
+        verify(work, args.require_package, spec)
         work.rename(args.output)
     print(f"Staged and verified {len(packages)} distribution packages for {args.tag}")
 
@@ -365,7 +415,7 @@ class GitHub:
             if reference["type"] != "tag":
                 break
             ref_tag = reference["sha"]
-            fail_unless(matches(SHA1, ref_tag), "Invalid annotated Git tag object ID")
+            fail_unless(matches(GIT_OBJECT_ID, ref_tag), "Invalid annotated Git tag object ID")
             reference = self.get(f"{self.prefix}/git/tags/{ref_tag}")["object"]
         fail_unless(reference["type"] == "commit" and reference["sha"] == commit,
                     f"Tag {tag!r} does not resolve to the tested source commit {commit}")
@@ -498,8 +548,8 @@ def find_or_create_draft(api, manifest, title, notes):
             wait_retry(error, attempt)
 
 
-def publish(args, api=None):
-    manifest, files, digests = verify(args.directory, args.require_package)
+def publish(args, api=None, spec=None):
+    manifest, files, digests = verify(args.directory, args.require_package, spec)
     if api is None:
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         fail_unless(token, "Set GH_TOKEN or GITHUB_TOKEN for release publication")
@@ -521,7 +571,7 @@ def publish(args, api=None):
     for entry in manifest["packages"]:
         entry["asset"] = names[entry["asset"]]
     manifest["packages"].sort(key=lambda item: item["asset"])
-    validate_manifest(manifest, args.require_package)
+    validate_manifest(manifest, args.require_package, spec)
     with tempfile.TemporaryDirectory() as temporary:
         metadata = Path(temporary)
         manifest_path = metadata / MANIFEST
@@ -572,15 +622,24 @@ def main():
     upload.add_argument("--notes-file", type=Path)
     for command in (prepare, check, upload):
         command.add_argument("--require-package", action="append", default=[])
+        command.add_argument("--spec", type=Path, help="validate against the checked-in package spec")
+    spec_check = commands.add_parser("verify-spec", help="check the package spec against Debian source control")
+    spec_check.add_argument("spec", type=Path)
+    spec_check.add_argument("--repository")
+    spec_check.add_argument("--control", required=True, type=Path)
     args = cli.parse_args()
     try:
+        spec = load_spec(args.spec, getattr(args, "repository", None)) if args.spec else None
         if args.command == "stage":
-            stage(args)
+            stage(args, spec)
         elif args.command == "verify":
-            manifest, _, _ = verify(args.directory, args.require_package)
+            manifest, _, _ = verify(args.directory, args.require_package, spec)
             print(f"Verified {len(manifest['packages'])} distribution packages for {manifest['tag']}")
+        elif args.command == "verify-spec":
+            validate_spec_control(spec, args.control)
+            print(f"Verified package spec {args.spec}")
         else:
-            publish(args)
+            publish(args, spec=spec)
     except (ReleaseError, OSError, ValueError, subprocess.SubprocessError) as error:
         cli.exit(1, f"debian release: {error}\n")
 

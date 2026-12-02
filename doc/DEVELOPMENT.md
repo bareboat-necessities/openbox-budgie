@@ -71,6 +71,13 @@ commit before building.
 `debian/` is a regular debhelper (compat 13) packaging, format
 `3.0 (quilt)`: the upstream tarball is `git archive` without `debian/`.
 
+The root [debian-package-spec.json](../debian-package-spec.json) declares this
+repository's supported suites, target architectures and runtime packages for
+the [EmbarcOS package registry](https://github.com/EmbarcOS/embarcos-repo-deb).
+The spec is committed on the default branch and at every compatible release
+tag. The release asset `debian-packages.json` records the exact binary
+filenames, Debian versions, sizes and hashes generated from each tested build.
+
 * `openbox-budgie` (any): `/usr/bin/openbox-budgie`, helpers in
   `/usr/libexec/openbox-budgie/`, `/etc/xdg/openbox-budgie/`, man page,
   docs, translations (domain `openbox-budgie`).
@@ -88,6 +95,8 @@ commit before building.
 ## CI (`.github/workflows/ci.yml`)
 
 1. Static checks and the shared release publisher's unit tests run in Trixie.
+   CI checks the declared package names and architectures against
+   `debian/control`.
 2. Source packaging generates a `.dsc` and tarballs for each suite from the
    exact commit. Builds verify the container's suite and Debian architecture.
 3. The six targets build their binaries and run unit tests and Lintian in
@@ -100,9 +109,10 @@ commit before building.
    co-installation with official Openbox and Budgie.
 5. amd64 runs ASan/UBSan in both suites with unit and integration tests.
 6. After those gates pass, CI stages and verifies `debian-packages.json`,
-   `SHA256SUMS` and the exact files intended for release. Download
+   `SHA256SUMS` and the exact files intended for release. Staging and
+   publication require the generated manifest to match the checked-in spec. Download
    `openbox-budgie-release-staging` and run
-   `python3 scripts/debian_release.py verify PATH --require-package openbox-budgie --require-package openbox-budgie-session`
+   `python3 scripts/debian_release.py verify PATH --spec debian-package-spec.json`
    for a local check. The per-target `openbox-budgie-<suite>-<arch>`
    artifacts retain their packages, source, build provenance and test logs.
 
