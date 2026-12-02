@@ -167,12 +167,13 @@ jobs:
         with:
           name: build-logs-${{ matrix.suite }}-${{ matrix.target.arch }}
           path: out/logs/build
-      - name: Collect suite-specific packages, including the shared session
+      - name: Collect suite-specific packages, including the shared session and source
         id: packages
         run: |
           mkdir -p out/test-packages
           cp out/builds/build-"$SUITE"-"$ARCH"/*_"$ARCH".deb out/test-packages/
           cp out/builds/build-"$SUITE"-amd64/openbox-budgie-session_*_all.deb out/test-packages/
+          cp out/builds/build-"$SUITE"-amd64/openbox-budgie-src_*_all.deb out/test-packages/
           cp out/source/*.dsc out/source/*.tar.* out/test-packages/
       - name: Autopkgtest in clean Debian
         run: |
@@ -197,6 +198,7 @@ jobs:
           (cd "$b" && sha256sum -c SHA256SUMS)
           cp "$b"/*_"$ARCH".{deb,changes,buildinfo} "$b"/MANIFEST.txt "$d/"
           cp out/test-packages/openbox-budgie-session_*_all.deb "$d/"
+          cp out/test-packages/openbox-budgie-src_*_all.deb "$d/"
           cp out/source/*.dsc out/source/*.tar.* "$d/source/"
           cp out/source/source.log "$d/logs/"
           cp -a out/logs/. "$d/logs/"
