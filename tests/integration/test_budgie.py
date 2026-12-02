@@ -35,6 +35,62 @@ def got_delete(s, win, timeout=4):
 class BudgieServices(SessionTest):
     budgie = True
 
+    def test_switcher_protocol_compatibility(self):
+        from gi.repository import Gio
+
+        s = self.s
+        switcher = "org.budgie_desktop.TabSwitcher"
+        path = "/org/budgie_desktop/TabSwitcher"
+        dbus = ("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus")
+        schema = "org.gnome.desktop.wm.keybindings"
+
+        s.gsettings_set(schema, "switch-applications", "[]")
+        s.gsettings_set(schema, "switch-windows", "['<Alt>Tab']")
+        first = s.create_window("First")
+        second = s.create_window("Second")
+        calls = []
+
+        def show_switcher(connection, sender, object_path, interface, method,
+                          args, invocation):
+            calls.append(args.unpack())
+            invocation.return_value(V("()"))
+
+        def register(signature):
+            xml = (f'<node><interface name="{switcher}">'
+                   '<method name="ShowSwitcher">'
+                   f'<arg type="{signature}" direction="in"/>'
+                   '</method></interface></node>')
+            interface = Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0]
+            registration = s.bus().register_object(path, interface,
+                                                   show_switcher, None, None)
+            result = s.call(*dbus, "RequestName", V("(su)", switcher, 0),
+                            "(u)").unpack()[0]
+            self.assertEqual(result, 1)
+            return registration
+
+        def modern_call_received():
+            s.xdotool("key", "alt+Tab").check_returncode()
+            s.pump()
+            return bool(calls)
+
+        modern = register("b")
+        wait_for(modern_call_received, timeout=10, what="native switcher call")
+        self.assertTrue(all(args == (False,) for args in calls))
+
+        s.call(*dbus, "ReleaseName", V("(s)", switcher))
+        s.bus().unregister_object(modern)
+        register("u")
+        # Service changes trigger a debounced rebind. Give the reload a
+        # chance to finish while servicing the daemon's D-Bus requests.
+        s.pump(0.5)
+        call_count = len(calls)
+        s.activate(second)
+        s.xdotool("key", "alt+Tab").check_returncode()
+        wait_for(lambda: s.active_window() == first.id, what="fallback focus cycle")
+        s.pump()
+        self.assertEqual(len(calls), call_count)
+
     def test_services_registered(self):
         s = self.s
         for name in ("org.gnome.Shell", "org.budgie_desktop.BudgieWM",
