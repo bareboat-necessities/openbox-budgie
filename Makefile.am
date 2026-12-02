@@ -456,6 +456,7 @@ edit = $(SED) \
 	-e 's!@rcdir\@!$(rcdir)!' \
 	-e 's!@helperdir\@!$(helperdir)!' \
 	-e 's!@libexecdir\@!$(libexecdir)!' \
+	-e 's!@sessionmanager\@!$(OB_SESSION_MANAGER)!' \
 	-e 's!@bindir\@!$(bindir)!'
 
 data/autostart/autostart: $(top_srcdir)/data/autostart/autostart.in Makefile

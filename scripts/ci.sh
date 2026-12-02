@@ -1,7 +1,7 @@
 #!/bin/bash
 # Openbox Budgie build/test entry point, shared by GitHub Actions and local
-# reproduction (see doc/DEVELOPMENT.md).  Run inside a clean Debian 13
-# (trixie) system or container, from the repository root.
+# reproduction (see doc/DEVELOPMENT.md). Run inside a clean Debian
+# bookworm or trixie system or container, from the repository root.
 #
 #   scripts/ci.sh version                 print the Debian version for HEAD
 #   scripts/ci.sh deps [source]           install build dependencies (root);
@@ -18,6 +18,8 @@
 #                                         remove and purge the packages in DIR
 #   scripts/ci.sh sanitizer OUT           ASan/UBSan build + tests
 #   scripts/ci.sh manifest DIR ARCH       write MANIFEST.txt and SHA256SUMS
+#   scripts/ci.sh target SUITE ARCH       check the Debian container target
+#   scripts/ci.sh release-tag             print the v* tag matching configure.ac
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,34 +30,78 @@ export DEBIAN_FRONTEND=noninteractive
 
 die() { echo "ci.sh: $*" >&2; exit 1; }
 
+target_suite() {
+    local suite
+    suite="$(sh -c '. /etc/os-release; test "$ID" = debian && printf "%s\n" "$VERSION_CODENAME"')"
+    case "$suite" in
+        bookworm|trixie) printf '%s\n' "$suite" ;;
+        *) die "unsupported Debian suite: $suite" ;;
+    esac
+}
+
+cmd_target() {
+    [ "$(target_suite)" = "${1:?Debian suite}" ] || die "container suite does not match $1"
+    [ "$(dpkg --print-architecture)" = "${2:?Debian architecture}" ] ||
+        die "container architecture does not match $2"
+}
+
 upstream_version() {
     sed -n 's/^AC_INIT(\[openbox-budgie\], \[\([^]]*\)\].*/\1/p' configure.ac
 }
 
-# Release tags vX.Y.Z build X.Y.Z-1.  Other commits build
-# <next release>~git<commit time>.<sha>-1, which sorts before the release
-# and after older snapshots, and names the commit.
-debian_version() {
-    local tag ver ts sha
+# Snapshot builds keep the time and commit in the upstream component so
+# they sort before the corresponding release and after older snapshots.
+base_version() {
+    local tag ver ts sha base
     tag="$(git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || true)"
     ver="$(upstream_version)"
     [ -n "$ver" ] || die "cannot read the version from configure.ac"
+    base="$(dpkg-parsechangelog -S Version)"
+    [[ "$base" =~ ^${ver//./\\.}-[1-9][0-9]*$ ]] ||
+        die "debian/changelog does not name $ver with a Debian revision"
     if [ -n "$tag" ]; then
         [ "${tag#v}" = "$ver" ] || die "tag $tag does not match configure.ac version $ver"
-        echo "${ver}-1"
+        echo "$base"
         return
     fi
     ts="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M%S)"
     sha="$(git rev-parse --short=10 HEAD)"
-    echo "${ver}~git${ts}.${sha}-1"
+    echo "${ver}~git${ts}.${sha}-${base##*-}"
 }
 
-cmd_version() { debian_version; }
+suite_revision() {
+    local suite revision
+    suite="$(target_suite)"
+    case "$suite" in
+        bookworm) revision=deb12u1 ;;
+        trixie) revision=deb13u1 ;;
+    esac
+    printf '%s\n' "$revision"
+}
+
+debian_version() {
+    local base revision
+    base="$(base_version)"
+    revision="$(suite_revision)"
+    printf '%s+%s\n' "$base" "$revision"
+}
+
+cmd_version() {
+    if [ "${1:-}" = --base ]; then
+        base_version
+    else
+        debian_version
+    fi
+}
+
+cmd_release_tag() {
+    printf 'v%s\n' "$(upstream_version)"
+}
 
 cmd_deps() {
     apt-get update
     if [ "${1:-}" = source ]; then
-        apt-get install -y --no-install-recommends devscripts dpkg-dev \
+        apt-get install -y --no-install-recommends dpkg-dev \
             git ca-certificates xz-utils
         return
     fi
@@ -72,7 +118,7 @@ cmd_check() {
         desktop-file-utils python3-yaml >/dev/null
     shellcheck -x scripts/*.sh debian/tests/smoke debian/tests/integration \
         debian/tests/budgie-session data/compositor/openbox-budgie-compositor \
-        data/autostart/autostart.in || rc=1
+        data/autostart/autostart.in data/session/openbox-budgie-session.in || rc=1
     for f in data/rc.xml data/menu.xml; do xmllint --noout "$f" || rc=1; done
     for f in data/session/*.desktop.in; do
         sed 's/@[a-z]*@/\/usr\/bin/g' "$f" > "/tmp/$(basename "${f%.in}")"
@@ -91,15 +137,21 @@ cmd_check() {
         python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" || rc=1
     done
     python3 -m py_compile tests/integration/*.py tests/integration/clients/*.py \
-        tests/session/*.py || rc=1
+        tests/session/*.py scripts/*.py || rc=1
+    PYTHONPATH=scripts python3 -m unittest discover -s tests -p test_debian_release.py || rc=1
     # the upstream baseline recorded in the build matches the provenance
     grep -q "$UPSTREAM_COMMIT" configure.ac || rc=1
     return $rc
 }
 
 cmd_source() {
-    local out="${1:?output dir}" version="${2:-}" up tmp src
+    local out="${1:?output dir}" version="${2:-}" up tmp src suite date commit changelog version_in_tree
     [ -n "$version" ] || version="$(debian_version)"
+    dpkg --validate-version "$version"
+    suite="$(target_suite)"
+    [[ "$version" = *+"$(suite_revision)" ]] || die "version does not match $suite: $version"
+    date="$(TZ=UTC LC_ALL=C git log -1 --format=%cd --date=rfc-local)"
+    commit="$(git rev-parse HEAD)"
     up="${version%-*}"
     mkdir -p "$out"
     out="$(cd "$out" && pwd)"
@@ -113,12 +165,20 @@ cmd_source() {
         --mtime="@$(git -C "$here" log -1 --format=%ct)" \
         -cJf "openbox-budgie_$up.orig.tar.xz" "openbox-budgie-$up")
     git archive --format=tar HEAD debian | tar -x -C "$src"
-    if [ "$(dpkg-parsechangelog -l "$src/debian/changelog" -S Version)" != "$version" ]; then
-        (cd "$src" && DEBEMAIL="openbox-budgie@users.noreply.github.com" \
-            DEBFULLNAME="Openbox Budgie maintainers" \
-            dch --newversion "$version" --distribution trixie \
-                --force-distribution --force-bad-version \
-                "Snapshot build of $(git -C "$here" rev-parse HEAD).")
+    changelog="$src/debian/changelog"
+    version_in_tree="$(dpkg-parsechangelog -l "$changelog" -S Version)"
+    # Use the source commit's time so a retry can produce identical source
+    # assets. Keep the original release notes and previous changelog.
+    if [ "${version%+*}" = "$version_in_tree" ]; then
+        sed -i "1s/^openbox-budgie ([^)]*) [^;]*;/openbox-budgie ($version) $suite;/" "$changelog"
+    else
+        {
+            printf 'openbox-budgie (%s) %s; urgency=medium\n\n' "$version" "$suite"
+            printf '  * Build from source commit %s.\n\n' "$commit"
+            printf ' -- Openbox Budgie maintainers <openbox-budgie@users.noreply.github.com>  %s\n\n' "$date"
+            cat "$changelog"
+        } > "$changelog.new"
+        mv "$changelog.new" "$changelog"
     fi
     (cd "$src" && dpkg-source -b .)
     cp "$tmp"/openbox-budgie_"$up".orig.tar.xz "$tmp"/*.debian.tar.xz \
@@ -135,7 +195,7 @@ cmd_binary() {
     tmp="$(mktemp -d)"
     (cd "$tmp" && dpkg-source -x "$dsc" src)
     (cd "$tmp/src" && apt-get build-dep -y ./)
-    # amd64 builds the architecture-independent package once ("full");
+    # amd64 builds the architecture-independent package once per suite ("full");
     # other architectures build only the architecture-dependent one
     if [ "$mode" = any ]; then
         (cd "$tmp/src" && dpkg-buildpackage -B -us -uc)
@@ -197,7 +257,7 @@ cmd_autopkgtest() {
 # keep user configuration and modified conffiles, co-install Debian's
 # openbox, reinstall, remove and purge.
 cmd_install_test() {
-    local dir="${1:?package dir}" out="${2:?output dir}" tmp v old d f debs
+    local dir="${1:?package dir}" out="${2:?output dir}" tmp v old d f debs session_before wm_before
     mkdir -p "$out"
     out="$(cd "$out" && pwd)"
     dir="$(cd "$dir" && pwd)"
@@ -212,11 +272,20 @@ cmd_install_test() {
     for d in "$dir"/openbox-budgie_*.deb "$dir"/openbox-budgie-session_*.deb; do
         rm -rf "$tmp/x"
         dpkg-deb -R "$d" "$tmp/x"
-        sed -i "s/$(printf '%s' "$v" | sed 's/\./\\./g')/$old/g" "$tmp/x/DEBIAN/control"
+        python3 - "$tmp/x/DEBIAN/control" "$v" "$old" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(sys.argv[2], sys.argv[3]))
+PY
         mkdir -p "$tmp/old"
         dpkg-deb -Zxz -b "$tmp/x" "$tmp/old/" >/dev/null
     done
     apt-get update
+    apt-get install -y --no-install-recommends openbox budgie-desktop
+    session_before="$(sha256sum /usr/share/xsessions/budgie-desktop.desktop)"
+    wm_before="$(readlink -f /usr/bin/x-window-manager)"
     apt-get install -y "$tmp"/old/*.deb
     [ "$(dpkg-query -W -f='${Version}' openbox-budgie)" = "$old" ]
     # a user configuration and a locally modified conffile
@@ -232,15 +301,16 @@ cmd_install_test() {
     openbox-budgie --version
     # co-installation with Debian's Openbox: no file conflicts, both work,
     # the default session and x-window-manager are not taken over
-    apt-get install -y --no-install-recommends openbox
     openbox --version | sed -n 1p
     openbox-budgie --version | sed -n 1p
-    [ "$(readlink -f /usr/bin/x-window-manager)" = /usr/bin/openbox ]
+    [ "$(readlink -f /usr/bin/x-window-manager)" = "$wm_before" ]
+    [ "$(sha256sum /usr/share/xsessions/budgie-desktop.desktop)" = "$session_before" ]
     if update-alternatives --list x-window-manager | grep openbox-budgie ||
        update-alternatives --list x-session-manager 2>/dev/null | grep openbox-budgie; then
         exit 1
     fi
     test -f /usr/share/xsessions/openbox.desktop
+    test -f /usr/share/xsessions/budgie-desktop.desktop
     test -f /usr/share/xsessions/openbox-budgie.desktop
     dpkg -S /usr/bin/openbox /usr/bin/openbox-budgie
     # no file is shared with another package
@@ -258,6 +328,7 @@ cmd_install_test() {
     apt-get purge -y openbox-budgie-session openbox-budgie
     test ! -e /etc/xdg/openbox-budgie
     test ! -e /usr/share/xsessions/openbox-budgie.desktop
+    test -f /usr/share/xsessions/budgie-desktop.desktop
     grep -q 'user rc' /root/.config/openbox-budgie/rc.xml
     dpkg -l | grep openbox
     rm -rf "$tmp"
@@ -309,14 +380,15 @@ cmd_manifest() {
             echo "upstream base: https://github.com/danakj/openbox $UPSTREAM_COMMIT"
             echo "debian version: $(debian_version_from_dir .)"
             echo "architecture: $arch"
-            echo "distribution: Debian $(cat /etc/debian_version) ($(. /etc/os-release; echo "$VERSION_CODENAME"))"
-            echo "build host: $(uname -m) $(uname -r)"
+            echo "distribution: Debian $(cat /etc/debian_version) ($(target_suite))"
+            echo "build architecture: $(dpkg --print-architecture)"
             echo "compiler: $(gcc --version | sed -n 1p)"
             echo "dpkg-dev: $(dpkg-query -W -f='${Version}' dpkg-dev)"
             echo "debhelper: $(dpkg-query -W -f='${Version}' debhelper 2>/dev/null || echo n/a)"
-            echo "libgtk-3: $(dpkg-query -W -f='${Version}' libgtk-3-0t64 2>/dev/null || echo n/a)"
+            echo "libgtk-3: $(dpkg-query -W -f='${Version}' libgtk-3-0t64 2>/dev/null ||
+                dpkg-query -W -f='${Version}' libgtk-3-0 2>/dev/null || echo n/a)"
             echo "libmetacity: $(dpkg-query -W -f='${Version}' libmetacity3 2>/dev/null || echo n/a)"
-            echo "built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "source date: $(git -C "$here" log -1 --format=%cI)"
             echo "files:"
             printf '  %s\n' "${files[@]}"
         } > MANIFEST.txt.new
@@ -340,6 +412,8 @@ debian_version_from_dir() {
 sub="${1:-}"; shift || true
 case "$sub" in
     version) cmd_version "$@" ;;
+    target) cmd_target "$@" ;;
+    release-tag) cmd_release_tag "$@" ;;
     deps) cmd_deps "$@" ;;
     check) cmd_check "$@" ;;
     source) cmd_source "$@" ;;

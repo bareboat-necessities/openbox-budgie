@@ -1,22 +1,22 @@
 # Budgie, display, compositor and input integration
 
-Openbox Budgie targets the **X11 Budgie 10.9 desktop of Debian 13 (trixie)**:
-budgie-desktop 10.9.2, budgie-session 0.9.1, budgie-control-center 1.4.0,
-gnome-settings-daemon 48.  Native Wayland and Budgie 10.10+ (which uses a
-Wayland compositor) are out of scope.
+Openbox Budgie targets the X11 versions of Budgie shipped by Debian 12
+(Bookworm, Budgie 10.7.1 with GNOME Session 43) and Debian 13 (Trixie,
+Budgie 10.9.2 with Budgie Session 0.9.1).
 
 ## The session
 
 `openbox-budgie-session` (the "Budgie (Openbox Budgie)" login entry) runs
-`budgie-session --builtin --session=org.openbox_budgie.BudgieSession`.  The
-session file lists the same required components as Debian's
+`gnome-session` on Bookworm and `budgie-session` on Trixie. It passes
+`--builtin --session=org.openbox_budgie.BudgieSession` to either manager.
+The session file lists the same required components as Debian's
 `org.buddiesofbudgie.BudgieDesktop` session (BudgieDaemon, BudgiePanel,
 BudgiePowerDialog, BudgiePolkit and the gnome-settings-daemon plugins),
 except that `org.openbox_budgie.WindowManager` replaces
 `org.buddiesofbudgie.BudgieWm`.
 
 * The window manager component is started in the *WindowManager* phase
-  with `X-GNOME-Autostart-Notify=true`; budgie-session waits for it to
+  with `X-GNOME-Autostart-Notify=true`. The session manager waits for it to
   register (XSMP with `DESKTOP_AUTOSTART_ID`, or D-Bus `RegisterClient`
   when XSMP is unavailable) before starting the panel.  budgie-wm is not
   listed anywhere, so there is no race in which it starts and is replaced.

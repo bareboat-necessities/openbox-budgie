@@ -82,6 +82,7 @@ static const struct {
 
 static guint watch_ids[BUDGIE_NUM_SERVICES];
 static gboolean present[BUDGIE_NUM_SERVICES];
+static guint switcher_probe;
 
 void budgie_request_mode(BudgieModeRequest req)
 {
@@ -128,16 +129,50 @@ gboolean budgie_service_available(BudgieService s)
     return bus && present[s];
 }
 
+static void switcher_probed(GObject *src, GAsyncResult *result, gpointer data)
+{
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src),
+                                                   result, NULL);
+    if (reply && bus == G_DBUS_CONNECTION(src) &&
+        GPOINTER_TO_UINT(data) == switcher_probe)
+    {
+        const gchar *xml;
+        GDBusNodeInfo *node;
+
+        g_variant_get(reply, "(&s)", &xml);
+        node = g_dbus_node_info_new_for_xml(xml, NULL);
+        if (node) {
+            const gchar *iface = services[BUDGIE_SERVICE_TAB_SWITCHER].iface;
+            GDBusInterfaceInfo *info = g_dbus_node_info_lookup_interface(node,
+                                                                        iface);
+            GDBusMethodInfo *show = info ? g_dbus_interface_info_lookup_method(
+                info, "ShowSwitcher") : NULL;
+            /* Budgie 10.7 requires a window list and ShowSwitcher(u). Use
+               our own switcher unless the daemon accepts ShowSwitcher(b). */
+            present[BUDGIE_SERVICE_TAB_SWITCHER] = show && show->in_args &&
+                show->in_args[0] && !show->in_args[1] &&
+                !g_strcmp0(show->in_args[0]->signature, "b");
+            g_dbus_node_info_unref(node);
+            keybindings_service_changed();
+        }
+    }
+    if (reply) g_variant_unref(reply);
+}
+
 static void service_appeared(GDBusConnection *c, const gchar *name,
                              const gchar *owner, gpointer data)
 {
     BudgieService s = GPOINTER_TO_INT(data);
-    (void)c; (void)owner;
     ob_debug("Budgie service %s appeared", name);
+    if (s == BUDGIE_SERVICE_TAB_SWITCHER) {
+        g_dbus_connection_call(c, owner, services[s].path,
+                               "org.freedesktop.DBus.Introspectable",
+                               "Introspect", NULL, G_VARIANT_TYPE("(s)"),
+                               G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, NULL,
+                               switcher_probed, GUINT_TO_POINTER(++switcher_probe));
+        return;
+    }
     present[s] = TRUE;
-    /* the window switcher shortcut is bound to whichever switcher exists */
-    if (s == BUDGIE_SERVICE_TAB_SWITCHER)
-        keybindings_service_changed();
 }
 
 static void service_vanished(GDBusConnection *c, const gchar *name,
@@ -147,8 +182,10 @@ static void service_vanished(GDBusConnection *c, const gchar *name,
     (void)c;
     if (present[s]) ob_debug("Budgie service %s vanished", name);
     present[s] = FALSE;
-    if (s == BUDGIE_SERVICE_TAB_SWITCHER)
+    if (s == BUDGIE_SERVICE_TAB_SWITCHER) {
+        ++switcher_probe;
         keybindings_service_changed();
+    }
 }
 
 static void call_done(GObject *src, GAsyncResult *res, gpointer data)
@@ -233,8 +270,11 @@ void budgie_shutdown(gboolean reconfig)
     background_shutdown();
     inputsources_shutdown();
     if (bus) {
-        for (i = 0; i < BUDGIE_NUM_SERVICES; ++i)
+        ++switcher_probe;
+        for (i = 0; i < BUDGIE_NUM_SERVICES; ++i) {
             if (watch_ids[i]) g_bus_unwatch_name(watch_ids[i]);
+            present[i] = FALSE;
+        }
         screenshot_shutdown();
         displayconfig_shutdown();
         budgiewm_shutdown();

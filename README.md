@@ -1,7 +1,7 @@
 # Openbox Budgie
 
-Openbox Budgie is a window manager for the **X11 Budgie 10.9 desktop on
-Debian 13 (trixie)**, for amd64 and arm64.  It is derived from
+Openbox Budgie is a window manager for the **X11 Budgie desktop on Debian 12
+(Bookworm) and Debian 13 (Trixie)**, for amd64, arm64 and armhf. It is derived from
 [Openbox](https://github.com/danakj/openbox) and keeps Openbox's window
 management core: stacking, focus, placement, workspaces, EWMH/ICCCM, actions,
 bindings and per-application rules.  What it changes:
@@ -31,7 +31,7 @@ still works with opaque frames.
 
 ## Status
 
-Version 0.1.4.  See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
+Version 0.1.5. See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
 implemented and tested, and the [limitations](#limitations) below.
 
 ## Install
@@ -42,23 +42,20 @@ for `v*` tags:
 
 | Package | Architecture | Contents |
 |---|---|---|
-| `openbox-budgie` | amd64, arm64 | the window manager, compositor launcher, helper tools, default config |
-| `openbox-budgie-session` | all | the *Budgie (Openbox Budgie)* login session |
+| `openbox-budgie` | amd64, arm64, armhf | the window manager, compositor launcher, helper tools, default config |
+| `openbox-budgie-session` | all, one build per suite | the *Budgie (Openbox Budgie)* login session |
 
-Download the `.deb` files for your architecture (amd64 for 64-bit PCs, arm64
-for 64-bit ARM such as Raspberry Pi 4/5 with 64-bit Raspberry Pi OS/Debian),
-check them against `SHA256SUMS`, and install with apt so dependencies are
-resolved:
+Starting with v0.1.5, use `debian-packages.json` in the release to find the
+filenames for your Debian suite and architecture. Use `dpkg --print-architecture`
+to check your architecture. Download the matching window manager and the same
+suite's `all` session package, and verify them against `SHA256SUMS`:
 
     sha256sum -c --ignore-missing SHA256SUMS
-    # 64-bit PC (amd64)
-    sudo apt install ./openbox-budgie_*_amd64.deb ./openbox-budgie-session_*_all.deb
-    # 64-bit ARM (arm64)
-    sudo apt install ./openbox-budgie_*_arm64.deb ./openbox-budgie-session_*_all.deb
+    sudo apt install ./WINDOW-MANAGER.deb ./SESSION.deb
 
 Builds from a pull request or branch are in the workflow run's artifacts
-(`openbox-budgie-<version>-amd64`, `...-arm64`); they are snapshots, versioned
-`0.1.4~git<date>.<commit>-1`.
+(`openbox-budgie-<suite>-<architecture>`). Their snapshot version includes the
+commit and the suite-specific `+deb12u1` or `+deb13u1` suffix.
 
 The packages install next to Debian's `openbox` and `budgie-desktop`
 without conflicts and do not change the default session or window manager.

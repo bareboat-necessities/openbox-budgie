@@ -1,5 +1,5 @@
 AC_PREREQ([2.54])
-AC_INIT([openbox-budgie], [0.1.4],
+AC_INIT([openbox-budgie], [0.1.5],
         [https://github.com/bareboat-necessities/openbox-budgie/issues],
         [openbox-budgie],
         [https://github.com/bareboat-necessities/openbox-budgie])
@@ -22,6 +22,15 @@ dnl Optional build identification (e.g. the git commit of this fork), set by
 dnl the Debian packaging and CI.  Shown by --version.
 AC_ARG_VAR([OB_BUILD_ID], [build identification string shown by --version])
 AC_SUBST(OB_BUILD_ID)
+
+dnl Official Debian suites ship different session managers for X11 Budgie.
+AC_ARG_WITH([session-manager],
+    [AS_HELP_STRING([--with-session-manager=NAME],
+        [select gnome-session, budgie-session, or auto (default)])],
+    [OB_SESSION_MANAGER=$withval], [OB_SESSION_MANAGER=auto])
+AS_CASE([$OB_SESSION_MANAGER], [auto|gnome-session|budgie-session], [],
+    [AC_MSG_ERROR([unsupported session manager: $OB_SESSION_MANAGER])])
+AC_SUBST([OB_SESSION_MANAGER])
 
 dnl Making releases:
 dnl RR_ is for obrender, OBT_ is for obt, keep major/minor in sync,
