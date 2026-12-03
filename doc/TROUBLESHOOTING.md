@@ -70,8 +70,17 @@ with:
 * Translucent glitches or black corners: a driver problem with ARGB
   windows can be ruled out with `OPENBOX_BUDGIE_NO_ARGB=1`.
 * Double shadows: make sure the compositor uses the shipped
-  `/etc/xdg/openbox-budgie/picom.conf` (it excludes `_GTK_FRAME_EXTENTS`
-  and `_OB_BUDGIE_FRAME_SHADOW` windows).
+  `/etc/xdg/openbox-budgie/picom.conf`. If you have a custom picom config,
+  check that `shadow-exclude` contains `_GTK_FRAME_EXTENTS@:c` for client
+  decorations and `_OB_BUDGIE_FRAME_SHADOW:c = 1` for Openbox Budgie frames.
+* Fragments attached to a window border after dragging in Debian Trixie:
+  older versions of Openbox Budgie reported only the visible borders to
+  picom. Upgrade to a build that reports the full frame extents. If you
+  need a workaround for an older build, set `force-win-blend = true;` in
+  `~/.config/openbox-budgie/picom.conf` (under `$XDG_CONFIG_HOME` if set)
+  and log out and back in. If the file is absent, start by copying the
+  shipped config there. Forcing blending globally can increase rendering
+  load, so remove the override after upgrading.
 
 ## Shortcuts
 

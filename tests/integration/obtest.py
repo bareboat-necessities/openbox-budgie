@@ -263,11 +263,11 @@ class Session:
         self.start_wm()
         return self
 
-    def start_compositor(self):
+    def start_compositor(self, config="/dev/null"):
         if not shutil.which("picom"):
             raise unittest.SkipTest("picom is not installed")
         self.picom = self._spawn(["picom", "--backend", "xrender",
-                                  "--config", "/dev/null", "--no-fading-openclose"],
+                                  "--config", config, "--no-fading-openclose"],
                                  "picom.log")
         wait_for(lambda: self.d.get_selection_owner(
                      self.d.intern_atom("_NET_WM_CM_S0")) != X.NONE,
@@ -542,15 +542,19 @@ class Session:
         return self.root_prop("_NET_CLIENT_LIST_STACKING") or []
 
     def visible_geometry(self, win):
-        """The rectangle the user sees: frame window minus invisible
-        borders, from the client's position and _NET_FRAME_EXTENTS."""
+        """The frame rectangle with its invisible GTK margins removed."""
         x, y, w, h = self.root_geometry(win)
         l, r, t, b = self.extents(win)
+        x, y, w, h = x - l, y - t, w + l + r, h + t + b
         gtk = self.prop(win, "_GTK_FRAME_EXTENTS")
+        if gtk is None:
+            frame = self.frame_of(win)
+            if frame is not None:
+                gtk = self.prop(frame, "_GTK_FRAME_EXTENTS")
         if gtk:
             gl, gr, gt, gb = gtk
             return (x + gl, y + gt, w - gl - gr, h - gt - gb)
-        return (x - l, y - t, w + l + r, h + t + b)
+        return (x, y, w, h)
 
     # -- decoration geometry from the shared backend -------------------------
     def probe(self, cw, ch, composited=False):

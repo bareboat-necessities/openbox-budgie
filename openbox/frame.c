@@ -554,10 +554,47 @@ void frame_adjust_shape(ObFrame *self)
 
 void frame_get_extents(ObFrame *self, gulong vals[4])
 {
-    vals[0] = MAX(0, self->size.left);
-    vals[1] = MAX(0, self->size.right);
-    vals[2] = MAX(0, self->size.top);
-    vals[3] = MAX(0, self->size.bottom);
+    /* Compositors use these offsets to locate the client inside the frame.
+       Include the transparent margin so they repaint behind it. */
+    vals[0] = MAX(0, self->size.left + self->invisible.left);
+    vals[1] = MAX(0, self->size.right + self->invisible.right);
+    vals[2] = MAX(0, self->size.top + self->invisible.top);
+    vals[3] = MAX(0, self->size.bottom + self->invisible.bottom);
+}
+
+static void frame_update_extents(ObFrame *self, gboolean has_frame_shadow)
+{
+    gboolean visible_changed = !STRUT_EQUAL(self->size, self->oldsize);
+    gboolean invisible_changed = !STRUT_EQUAL(self->invisible,
+                                               self->oldinvisible);
+    gulong vals[4];
+
+    if (!visible_changed && !invisible_changed) return;
+
+    /* Keep the invisible borders available to clients that need the
+       visible rectangle, as with a GTK-decorated Mutter frame. */
+    if (has_frame_shadow) {
+        vals[0] = self->invisible.left;
+        vals[1] = self->invisible.right;
+        vals[2] = self->invisible.top;
+        vals[3] = self->invisible.bottom;
+        OBT_PROP_SETA32(self->window, GTK_FRAME_EXTENTS, CARDINAL, vals, 4);
+    } else
+        OBT_PROP_ERASE(self->window, GTK_FRAME_EXTENTS);
+
+    frame_get_extents(self, vals);
+    OBT_PROP_SETA32(self->client->window, NET_FRAME_EXTENTS, CARDINAL, vals, 4);
+
+    if (visible_changed) {
+        vals[0] = MAX(0, self->size.left);
+        vals[1] = MAX(0, self->size.right);
+        vals[2] = MAX(0, self->size.top);
+        vals[3] = MAX(0, self->size.bottom);
+        OBT_PROP_SETA32(self->client->window, KDE_NET_WM_FRAME_STRUT,
+                        CARDINAL, vals, 4);
+    }
+    self->oldsize = self->size;
+    self->oldinvisible = self->invisible;
 }
 
 void frame_adjust_area(ObFrame *self, gboolean moved,
@@ -635,16 +672,7 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
                                CARDINAL, shadow);
                 self->shadow_prop = shadow;
             }
-        }
-
-        if (!STRUT_EQUAL(self->size, self->oldsize)) {
-            gulong vals[4];
-            frame_get_extents(self, vals);
-            OBT_PROP_SETA32(self->client->window, NET_FRAME_EXTENTS,
-                            CARDINAL, vals, 4);
-            OBT_PROP_SETA32(self->client->window, KDE_NET_WM_FRAME_STRUT,
-                            CARDINAL, vals, 4);
-            self->oldsize = self->size;
+            frame_update_extents(self, shadow);
         }
 
         /* if this occurs while we are focus cycling, the indicator needs to

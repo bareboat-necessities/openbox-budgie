@@ -98,16 +98,15 @@ struct _ObFrame
     /*! The X frame window.  It covers area plus the invisible borders. */
     Window    window;
 
-    /*! The visible decoration extents around the client.  These are what is
-      reported in _NET_FRAME_EXTENTS (clamped to >= 0) and what placement,
-      maximization and edge resistance use.  For clients drawing their own
+    /*! The visible decoration extents around the client, used for placement,
+      maximization and edge resistance.  For clients drawing their own
       decorations with _GTK_FRAME_EXTENTS these are negative: the visible
       window is smaller than the client window. */
     Strut     size;
-    Strut     oldsize; /* the size of the frame last told to the client */
     /*! The transparent margin of the frame window outside area (shadows and
       invisible resize borders, or a CSD client's own shadow). */
     Strut     invisible;
+    Strut     oldsize, oldinvisible; /*!< last reported decoration extents */
     Rect      area;    /*!< the visible frame rectangle, root coordinates */
     gboolean  visible;
 
@@ -197,7 +196,7 @@ void frame_update_cursor(ObFrame *self, Window win, ObFrameContext con);
 /*! Is the window one of the frame's decoration windows */
 gboolean frame_is_decoration_window(ObFrame *self, Window win);
 
-/*! The frame extents to report to clients (never negative) */
+/*! The full extents of the X frame window around the client (never negative) */
 void frame_get_extents(ObFrame *self, gulong vals[4]);
 void frame_grab_client(ObFrame *self);
 void frame_release_client(ObFrame *self);
