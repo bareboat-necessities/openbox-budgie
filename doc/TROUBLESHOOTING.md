@@ -73,13 +73,14 @@ with:
   `/etc/xdg/openbox-budgie/picom.conf`. If you have a custom picom config,
   check that `shadow-exclude` contains `_GTK_FRAME_EXTENTS@:c` for client
   decorations and `_OB_BUDGIE_FRAME_SHADOW:c = 1` for Openbox Budgie frames.
-* Trails left on the desktop after moving a window: if they persist with
-  the shadow rules above, try `use-damage = false;` in your user picom
-  configuration and log out and back in. The session reads
-  `~/.config/openbox-budgie/picom.conf` (under `$XDG_CONFIG_HOME` if set).
-  If the file is absent, start by copying the shipped config there. This
-  makes picom repaint the whole screen on each update and can increase
-  rendering load.
+* Fragments attached to a window border after dragging in Debian Trixie:
+  older versions of Openbox Budgie reported only the visible borders to
+  picom. Upgrade to a build that reports the full frame extents. If you
+  need a workaround for an older build, set `force-win-blend = true;` in
+  `~/.config/openbox-budgie/picom.conf` (under `$XDG_CONFIG_HOME` if set)
+  and log out and back in. If the file is absent, start by copying the
+  shipped config there. Forcing blending globally can increase rendering
+  load, so remove the override after upgrading.
 
 ## Shortcuts
 

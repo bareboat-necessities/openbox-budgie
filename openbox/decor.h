@@ -24,8 +24,8 @@
   given state, describes where every interactive element is, and draws it.
   The same ObDecorGeometry drives
 
-   - client positioning and _NET_FRAME_EXTENTS (the visible borders),
-   - the size of the X frame window (visible + invisible borders),
+   - client positioning (the visible borders),
+   - the X frame window and _NET_FRAME_EXTENTS (visible + invisible borders),
    - pointer hit testing (decor_hit_test), and
    - rendering (decor_draw).
 
@@ -121,7 +121,7 @@ typedef struct {
   The frame window's origin is the outer edge of the invisible border. */
 typedef struct {
     /*! Borders that are drawn and count as the window's size for placement,
-      maximization, struts and _NET_FRAME_EXTENTS. */
+      maximization and struts. */
     ObDecorBorder visible;
     /*! Transparent area outside the visible borders (shadows and the
       invisible resize area).  Only non-zero with a compositing manager. */

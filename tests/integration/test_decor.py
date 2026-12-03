@@ -201,8 +201,15 @@ class CompositedDecorations(SessionTest):
         frame = s.frame_of(w)
         fx, fy, fw, fh = s.root_geometry(frame)
         il, it, ir, ib = case["invisible"]
+        cx, cy, cw, ch = s.root_geometry(w)
         self.assertGreater(il, 0, "no invisible border while composited")
         self.assertEqual(fw, case["size"][0])
+        self.assertEqual(s.extents(w), [cx - fx, fx + fw - cx - cw,
+                                       cy - fy, fy + fh - cy - ch])
+        self.assertEqual(s.prop(frame, "_GTK_FRAME_EXTENTS"), [il, ir, it, ib])
+        self.assertIsNone(s.prop(w, "_GTK_FRAME_EXTENTS"))
+        vl, vt, vr, vb = case["visible"]
+        self.assertEqual(s.prop(w, "_KDE_NET_WM_FRAME_STRUT"), [vl, vr, vt, vb])
         # we draw the shadow, so the compositor must not add another
         self.assertEqual(s.prop(frame, "_OB_BUDGIE_FRAME_SHADOW"), [1])
         vx, vy, vw, vh = s.visible_geometry(w)
@@ -226,9 +233,12 @@ class CompositedDecorations(SessionTest):
         s.picom.wait(5)
         wait_for(lambda: s.prop(frame, "_OB_BUDGIE_FRAME_SHADOW") == [0],
                  what="opaque frames after the compositor stopped")
-        fx, fy, fw, fh = s.root_geometry(frame)
-        self.assertEqual((fw, fh), s.visible_geometry(w)[2:],
-                         "invisible borders remain without a compositor")
+        wait_for(lambda: s.prop(frame, "_GTK_FRAME_EXTENTS") is None,
+                 what="the frame's invisible margin hint to be removed")
+        self.assertEqual(s.root_geometry(frame), s.visible_geometry(w))
+        vl, vt, vr, vb = s.probe(400, 240)["normal-focused"]["visible"]
+        self.assertEqual(s.extents(w), [vl, vr, vt, vb],
+                         "the reported frame still includes invisible borders")
 
 
 class ShippedCompositor(SessionTest):
@@ -276,6 +286,9 @@ class ShippedCompositor(SessionTest):
         # compositor shadow can darken the pixels just to its left.
         self.assertEqual(pixels(fx - 8, sample_y, 8, 1), pixels(32, 32, 8, 1),
                          "picom drew an extra shadow outside the GTK frame")
+        margin_x = fx - 8
+        margin_width = start_x - margin_x
+        margin = pixels(margin_x, fy, margin_width, fh)
 
         drag_x, drag_y = start_x + 150, start_y + 12
         s.xdotool("mousemove", drag_x, drag_y, "mousedown", 1)
@@ -288,6 +301,10 @@ class ShippedCompositor(SessionTest):
                  what="window to finish dragging")
         wait_for(lambda: pixels(fx - 8, sample_y, 48, 1) == blank,
                  what="the exposed frame and shadow area to repaint")
+        # Old frame pixels can survive inside the new transparent margin
+        # even when the desktop at the starting position has repainted.
+        wait_for(lambda: pixels(margin_x + 120, fy + 60, margin_width, fh) == margin,
+                 what="the shadow beside the dragged frame to repaint")
 
 
 if __name__ == "__main__":

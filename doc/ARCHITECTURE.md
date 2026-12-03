@@ -18,11 +18,15 @@ For a frame *state* (type, focus, maximized/tiled/fullscreen/shaded,
 allowed actions, theme variant) a backend returns an `ObDecorGeometry`:
 
 * `visible` borders: drawn, used by placement/maximization/struts/edge
-  resistance and reported in `_NET_FRAME_EXTENTS`;
+  resistance;
 * `invisible` borders: transparent margin for shadows and resizing (only
   with a compositing manager, never when maximized/fullscreen);
 * `resize`: the input-sensitive part of the invisible border;
 * title and button rectangles, corner radii.
+
+The client window's `_NET_FRAME_EXTENTS` describes the full X frame,
+including the invisible borders. The outer frame's `_GTK_FRAME_EXTENTS`
+describes just the invisible borders when Openbox draws them.
 
 `decor_hit_test()` classifies a point using only this geometry, so the
 button you see is exactly the button you click.  Borders are cached per
