@@ -105,7 +105,7 @@ class WindowManagement(SessionTest):
 
     def test_workspaces(self):
         s = self.s
-        self.assertEqual(s.root_prop("_NET_NUMBER_OF_DESKTOPS")[0], 4)
+        self.assertEqual(s.root_prop("_NET_NUMBER_OF_DESKTOPS"), [4])
         w = s.create_window("ws", 300, 200)
         s.client_message(w, "_NET_WM_DESKTOP", [2, 2])
         wait_for(lambda: s.prop(w, "_NET_WM_DESKTOP") == [2],

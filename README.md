@@ -31,7 +31,7 @@ still works with opaque frames.
 
 ## Status
 
-Version 0.1.8. See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
+Version 0.1.9. See [doc/COMPATIBILITY.md](doc/COMPATIBILITY.md) for what is
 implemented and tested, and the [limitations](#limitations) below.
 
 ## Install

@@ -1,3 +1,9 @@
+openbox-budgie (0.1.9-1) bookworm trixie; urgency=medium
+
+  * Wait for desktop initialization in the X11 integration tests.
+
+ -- Openbox Budgie maintainers <openbox-budgie@users.noreply.github.com>  Thu, 03 Dec 2026 13:45:37 +0000
+
 openbox-budgie (0.1.8-1) bookworm trixie; urgency=medium
 
   * Use the standard picom blending mode with the corrected frame extents.
