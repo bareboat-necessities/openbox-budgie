@@ -292,7 +292,10 @@ class Session:
             w = self.d.create_resource_object("window", p.value[0])
             name = w.get_full_property(self.atom("_NET_WM_NAME"),
                                        self.atom("UTF8_STRING"))
-            return name and name.value == b"Openbox Budgie"
+            # The WM announces its name before setting up the desktops.
+            # This property is set after desktop setup and cleared on exit.
+            return (name and name.value == b"Openbox Budgie"
+                    and self.root_prop("_NET_SHOWING_DESKTOP") is not None)
         wait_for(ready, timeout=15, what="window manager startup")
         if self.budgie:
             wait_for(lambda: self.dbus_has_owner("org.gnome.Shell"),
