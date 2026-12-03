@@ -10,6 +10,7 @@ import time
 import unittest
 
 from Xlib import X, Xatom
+from Xlib.error import BadMatch
 
 from obtest import SessionTest, Session, wait_for
 
@@ -253,6 +254,13 @@ class ShippedCompositor(SessionTest):
             return overlay.get_image(x, y, width, height, X.ZPixmap,
                                      0xffffffff).data
 
+        def backdrop_painted():
+            try:
+                return pixels(32, 32, 1, 1)[:3] == b"\xa0" * 3
+            except BadMatch:
+                # Picom can own the selection before its overlay is mapped.
+                return False
+
         screen = s.d.screen()
         backdrop = s.root.create_window(
             0, 0, screen.width_in_pixels, screen.height_in_pixels, 0,
@@ -262,8 +270,7 @@ class ShippedCompositor(SessionTest):
                                  32, [s.atom("_NET_WM_WINDOW_TYPE_DESKTOP")])
         backdrop.map()
         s.d.flush()
-        wait_for(lambda: pixels(32, 32, 1, 1)[:3] == b"\xa0" * 3,
-                 what="composited test backdrop")
+        wait_for(backdrop_painted, what="composited test backdrop")
 
         w = s.create_window("drag with GTK frame", 400, 240)
         backdrop.configure(stack_mode=X.Below)
@@ -280,7 +287,9 @@ class ShippedCompositor(SessionTest):
         fx, fy, _, fh = s.root_geometry(frame)
         sample_y = fy + fh // 2
         blank = pixels(32, 32, 48, 1)
-        wait_for(lambda: pixels(fx - 8, sample_y, 48, 1) != blank,
+        cx, cy, cw, ch = s.root_geometry(w)
+        wait_for(lambda: pixels(cx + cw // 2, cy + ch // 2, 1, 1)[:3] ==
+                 b"\xff" * 3,
                  what="the frame to be painted at its initial position")
         # The GTK shadow ends at the outer X frame, so only a duplicate
         # compositor shadow can darken the pixels just to its left.
