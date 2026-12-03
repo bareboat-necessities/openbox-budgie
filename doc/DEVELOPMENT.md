@@ -124,11 +124,13 @@ binary filenames, Debian versions, sizes and hashes from the tested builds.
 
 1. Set the intended version in `configure.ac` and `debian/changelog` and
    enter the matching `release_tag` in `embarcos-pkg.json`. Merge the
-   changes and push the matching `vX.Y.Z` tag at the merge commit.
-2. The tag invokes the same CI gates and stages the exact tested files.
-   Only the last job has repository write access. It resolves the tag to
-   the source commit, uploads into a draft, verifies assets and records
-   their returned names in the manifest before publishing the release.
+   changes to `main`. The workflow verifies the version and creates the
+   matching `vX.Y.Z` tag at the merge commit. A manual push of a matching
+   tag also starts the release workflow.
+2. The release invokes the same CI gates and stages the exact tested files.
+   The publisher resolves the tag to the source commit, uploads into a draft,
+   verifies assets and records their returned names in the manifest before
+   publishing the release.
 3. The release includes `debian-packages.json`, `SHA256SUMS`, and one
    per-target build archive containing the `.dsc`, source tarballs,
    `.changes`, `.buildinfo` and build manifest. The archive uses the original

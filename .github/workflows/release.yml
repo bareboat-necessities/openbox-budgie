@@ -5,7 +5,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['.github/workflows/release.yml', 'scripts/debian_release.py']
+    paths: ['embarcos-pkg.json', '.github/workflows/release.yml', 'scripts/debian_release.py']
   release:
     types: [published]
   workflow_dispatch:
@@ -25,6 +25,7 @@ jobs:
     outputs:
       source_commit: ${{ steps.target.outputs.source_commit }}
       release_tag: ${{ steps.target.outputs.release_tag }}
+      create_tag: ${{ steps.target.outputs.create_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,25 +35,42 @@ jobs:
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           tag="$(scripts/ci.sh release-tag)"
           python3 scripts/debian_release.py verify-marker embarcos-pkg.json \
             --repository "$GITHUB_REPOSITORY" --tag "$tag"
           tag_ref="refs/tags/$tag"
+          create_tag=false
+          new_main_release=false
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [ "$GITHUB_REF_NAME" = "$tag" ]
             source_commit="$(git rev-parse --verify "$tag_ref^{commit}")"
             [ "$source_commit" = "$(git rev-parse HEAD)" ]
           else
-            if ! git show-ref --verify --quiet "$tag_ref"; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]] &&
+               git cat-file -e "$BEFORE_SHA:embarcos-pkg.json"; then
+              previous_tag="$(git show "$BEFORE_SHA:embarcos-pkg.json" |
+                python3 -c 'import json, sys; print(json.load(sys.stdin)["release_tag"])')"
+              [[ "$previous_tag" = "$tag" ]] || new_main_release=true
+            fi
+            if git show-ref --verify --quiet "$tag_ref"; then
+              source_commit="$(git rev-parse --verify "$tag_ref^{commit}")"
+              git merge-base --is-ancestor "$source_commit" HEAD
+              # A retry of this push can reuse its tag. Older tags use recovery.
+              [[ "$source_commit" = "$GITHUB_SHA" ]] || new_main_release=false
+            elif [[ "$new_main_release" == true ]]; then
+              source_commit="$GITHUB_SHA"
+              git tag "$tag" "$source_commit"
+              create_tag=true
+            else
               echo "The advertised tag $tag has not been pushed."
               exit 0
             fi
-            source_commit="$(git rev-parse --verify "$tag_ref^{commit}")"
-            git merge-base --is-ancestor "$source_commit" HEAD
           fi
-          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_EVENT_NAME" == release ]]; then
+          if [[ "$new_main_release" != true &&
+                ( "$GITHUB_REF_TYPE" != tag || "$GITHUB_EVENT_NAME" == release ) ]]; then
             needed="$(python3 scripts/debian_release.py needs-completion --marker embarcos-pkg.json)"
             if [[ "$needed" != true ]]; then
               echo "No incomplete published release for $tag."
@@ -63,21 +81,43 @@ jobs:
           [ "$tag" = "$(scripts/ci.sh release-tag)" ]
           python3 scripts/debian_release.py verify-marker embarcos-pkg.json \
             --repository "$GITHUB_REPOSITORY" --tag "$tag"
-          [ "$(dpkg-parsechangelog -S Version)" = "$(scripts/ci.sh version --base)" ]
-          [ "$(dpkg-parsechangelog -S Distribution)" = 'bookworm trixie' ]
           base="$(scripts/ci.sh version --base)"
+          [ "$(dpkg-parsechangelog -S Version)" = "$base" ]
+          [ "$(dpkg-parsechangelog -S Distribution)" = 'bookworm trixie' ]
           timestamp="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M)"
           for suite_revision in deb12u1 deb13u1; do
             revision="$suite_revision+$timestamp"
             dpkg --compare-versions "$base+$revision" gt "0.1.5-1+$suite_revision"
             dpkg --compare-versions "${base%-*}~git20000101000000.0000000000-${base##*-}+$revision" lt "$base+$revision"
           done
-          printf 'release_tag=%s\nsource_commit=%s\n' "$tag" "$source_commit" >> "$GITHUB_OUTPUT"
+          printf 'release_tag=%s\nsource_commit=%s\ncreate_tag=%s\n' \
+            "$tag" "$source_commit" "$create_tag" >> "$GITHUB_OUTPUT"
+
+  prepare-tag:
+    name: Prepare version tag
+    needs: verify-tag
+    if: needs.verify-tag.outputs.source_commit != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create the tag for the verified main commit
+        if: needs.verify-tag.outputs.create_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify-tag.outputs.release_tag }}
+          SOURCE_COMMIT: ${{ needs.verify-tag.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" -f sha="$SOURCE_COMMIT" --silent ||
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" \
+                  --jq '.object | select(.type == "commit") | .sha')" = "$SOURCE_COMMIT" ]
 
   ci:
     name: Build and test
-    needs: verify-tag
-    if: needs.verify-tag.outputs.source_commit != ''
+    needs: [verify-tag, prepare-tag]
     uses: ./.github/workflows/ci.yml
     with:
       source_commit: ${{ needs.verify-tag.outputs.source_commit }}
