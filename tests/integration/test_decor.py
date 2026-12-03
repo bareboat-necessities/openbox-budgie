@@ -2,13 +2,14 @@
 compositing, and live theme/font/button-layout/scale changes."""
 
 import os
+from pathlib import Path
 import shutil
 import signal
 import subprocess
 import time
 import unittest
 
-from Xlib import X
+from Xlib import X, Xatom
 
 from obtest import SessionTest, Session, wait_for
 
@@ -228,6 +229,65 @@ class CompositedDecorations(SessionTest):
         fx, fy, fw, fh = s.root_geometry(frame)
         self.assertEqual((fw, fh), s.visible_geometry(w)[2:],
                          "invisible borders remain without a compositor")
+
+
+class ShippedCompositor(SessionTest):
+
+    def test_drag_leaves_no_frame_shadow_artifacts(self):
+        s = self.s
+        s.start_compositor(Path(__file__).resolve().parents[2] / "data" /
+                           "picom.conf")
+        overlay = s.root.composite_get_overlay_window().overlay_window
+
+        def pixels(x, y, width, height):
+            return overlay.get_image(x, y, width, height, X.ZPixmap,
+                                     0xffffffff).data
+
+        screen = s.d.screen()
+        backdrop = s.root.create_window(
+            0, 0, screen.width_in_pixels, screen.height_in_pixels, 0,
+            screen.root_depth, X.InputOutput, X.CopyFromParent,
+            background_pixel=0xa0a0a0, override_redirect=True)
+        backdrop.change_property(s.atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM,
+                                 32, [s.atom("_NET_WM_WINDOW_TYPE_DESKTOP")])
+        backdrop.map()
+        s.d.flush()
+        wait_for(lambda: pixels(32, 32, 1, 1)[:3] == b"\xa0" * 3,
+                 what="composited test backdrop")
+
+        w = s.create_window("drag with GTK frame", 400, 240)
+        backdrop.configure(stack_mode=X.Below)
+        frame = s.frame_of(w)
+        wait_for(lambda: s.prop(frame, "_OB_BUDGIE_FRAME_SHADOW") == [1],
+                 what="GTK frame shadow")
+        start_x, start_y = 180, 160
+        s.client_message(w, "_NET_MOVERESIZE_WINDOW",
+                         [(1 << 8) | (1 << 9) | X.NorthWestGravity,
+                          start_x, start_y, 0, 0])
+        wait_for(lambda: s.visible_geometry(w)[:2] == (start_x, start_y),
+                 what="initial window position")
+
+        fx, fy, _, fh = s.root_geometry(frame)
+        sample_y = fy + fh // 2
+        blank = pixels(32, 32, 48, 1)
+        wait_for(lambda: pixels(fx - 8, sample_y, 48, 1) != blank,
+                 what="the frame to be painted at its initial position")
+        # The GTK shadow ends at the outer X frame, so only a duplicate
+        # compositor shadow can darken the pixels just to its left.
+        self.assertEqual(pixels(fx - 8, sample_y, 8, 1), pixels(32, 32, 8, 1),
+                         "picom drew an extra shadow outside the GTK frame")
+
+        drag_x, drag_y = start_x + 150, start_y + 12
+        s.xdotool("mousemove", drag_x, drag_y, "mousedown", 1)
+        for step in range(1, 11):
+            s.xdotool("mousemove", drag_x + step * 12, drag_y + step * 6)
+            time.sleep(0.02)
+        s.xdotool("mouseup", 1)
+        wait_for(lambda: s.visible_geometry(w)[:2] ==
+                 (start_x + 120, start_y + 60),
+                 what="window to finish dragging")
+        wait_for(lambda: pixels(fx - 8, sample_y, 48, 1) == blank,
+                 what="the exposed frame and shadow area to repaint")
 
 
 if __name__ == "__main__":

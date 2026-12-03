@@ -263,11 +263,11 @@ class Session:
         self.start_wm()
         return self
 
-    def start_compositor(self):
+    def start_compositor(self, config="/dev/null"):
         if not shutil.which("picom"):
             raise unittest.SkipTest("picom is not installed")
         self.picom = self._spawn(["picom", "--backend", "xrender",
-                                  "--config", "/dev/null", "--no-fading-openclose"],
+                                  "--config", config, "--no-fading-openclose"],
                                  "picom.log")
         wait_for(lambda: self.d.get_selection_owner(
                      self.d.intern_atom("_NET_WM_CM_S0")) != X.NONE,
